@@ -99,8 +99,7 @@ struct ZoneCacheView: View {
     .refreshable { await load(force: true) }
     .task { await load() }
     .dashTray(
-      isPresented: $showsPurgeURL, title: "Purge by URL",
-      tone: FeatureVisualIdentity.tone(for: .zones)
+      isPresented: $showsPurgeURL, title: "Purge by URL"
     ) {
       CachePurgeURLForm(zoneID: zoneID, zoneName: cachedZoneName)
     }
@@ -615,7 +614,7 @@ struct ZoneSettingsView: View {
     .dashTray(
       item: $selectedCertificatePack,
       title: { DashL10n.ui($0.typeDisplayTitle) },
-      tone: FeatureVisualIdentity.tone(for: .zones),
+      source: { "zone-cert-\(zoneID)-\($0.id)" },
       content: { pack in
         DashDetailTray(fields: pack.detailFields)
       }
@@ -696,6 +695,7 @@ struct ZoneSettingsView: View {
             }
             .buttonStyle(DashSurfaceButtonStyle())
             .accessibilityIdentifier("ssl-cert-pack-\(pack.id)")
+            .dashTraySource(id: "zone-cert-\(zoneID)-\(pack.id)", cornerRadius: 16)
           }
         }
       }
@@ -1700,7 +1700,7 @@ struct WAFEventsView: View {
     .dashTray(
       item: $selectedEvent,
       title: { $0.displayTitle },
-      tone: FeatureVisualIdentity.tone(for: .zones),
+      source: { "waf-event-\(zoneID)-\($0.id)" },
       content: { event in
         FirewallEventDetailTray(
           event: event,
@@ -1716,7 +1716,7 @@ struct WAFEventsView: View {
     .dashTray(
       item: $selectedRule,
       title: { $0.configuration.value },
-      tone: FeatureVisualIdentity.tone(for: .zones),
+      source: { "waf-iprule-\(zoneID)-\($0.id)" },
       content: { rule in
         ipRuleDetailTray(rule)
       }
@@ -1724,7 +1724,6 @@ struct WAFEventsView: View {
     .dashTray(
       item: $ruleDraft,
       title: { _ in DashL10n.string("Add IP Access Rule") },
-      tone: FeatureVisualIdentity.tone(for: .zones),
       content: { draft in
         IPAccessRuleAddForm(zoneID: zoneID, initial: draft) { created in
           ipRules.insert(created, at: 0)
@@ -1963,6 +1962,7 @@ struct WAFEventsView: View {
         }
         .buttonStyle(DashSurfaceButtonStyle())
         .accessibilityIdentifier("waf-event-\(event.id)")
+        .dashTraySource(id: "waf-event-\(zoneID)-\(event.id)", cornerRadius: 16)
       }
     } else {
       Text("No recent security events in this window.")
@@ -2043,6 +2043,7 @@ struct WAFEventsView: View {
         }
         .buttonStyle(DashSurfaceButtonStyle())
         .accessibilityIdentifier("waf-ip-rule-\(rule.id)")
+        .dashTraySource(id: "waf-iprule-\(zoneID)-\(rule.id)", cornerRadius: 16)
       }
       if !canWriteIPRules {
         FeatureWriteAccessNotice(

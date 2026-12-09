@@ -164,11 +164,17 @@ struct ZoneRulesView: View {
     .dashTray(
       item: $selection,
       title: { ZoneRulePresentation.title(for: $0.rule) },
-      tone: FeatureVisualIdentity.tone(for: .zones),
+      source: { Self.ruleSourceID(zoneID: zoneID, rule: $0.rule) },
       content: { selection in
         ZoneRuleDetailTray(rule: selection.rule)
       }
     )
+  }
+
+  /// The rule row the fact tray grows out of and retraces into. Rule IDs are
+  /// unique across both phases, and the zoneID keeps it unique among pages.
+  static func ruleSourceID(zoneID: String, rule: RulesetRule) -> String {
+    "zone-rule-\(zoneID)-\(rule.id)"
   }
 
   // MARK: Group
@@ -240,6 +246,7 @@ struct ZoneRulesView: View {
           rule: rule,
           canToggle: canWrite(phase),
           isUpdating: state.updating.contains(rule.id),
+          sourceID: Self.ruleSourceID(zoneID: zoneID, rule: rule),
           open: { selection = ZoneRuleSelection(phase: phase, rule: rule) },
           toggle: { Task { await setEnabled(!rule.isEnabled, rule: rule, phase: phase) } }
         )
@@ -336,6 +343,7 @@ private struct ZoneRuleRow: View {
   let rule: RulesetRule
   let canToggle: Bool
   let isUpdating: Bool
+  let sourceID: String
   let open: () -> Void
   let toggle: () -> Void
 
@@ -368,6 +376,9 @@ private struct ZoneRuleRow: View {
       .accessibilityAddTraits(.isToggle)
       .accessibilityIdentifier("zone-rule-toggle-\(rule.id)")
     }
+    // The whole row — definition and switch — is the seat the fact tray grows
+    // from and retraces into, so it hides as one while the tray is up.
+    .dashTraySource(id: sourceID, cornerRadius: 16)
   }
 }
 
