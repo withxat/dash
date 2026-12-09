@@ -114,6 +114,10 @@ private struct DashTrayBodyMaxHeightKey: EnvironmentKey {
   static let defaultValue: CGFloat? = nil
 }
 
+private struct DashTrayFocusReportKey: EnvironmentKey {
+  nonisolated(unsafe) static let defaultValue: ((AnyHashable, Bool) -> Void)? = nil
+}
+
 extension EnvironmentValues {
   var dashTrayDismiss: () -> Void {
     get { self[DashTrayDismissKey.self] }
@@ -147,5 +151,13 @@ extension EnvironmentValues {
   var dashTrayBodyMaxHeight: CGFloat? {
     get { self[DashTrayBodyMaxHeightKey.self] }
     set { self[DashTrayBodyMaxHeightKey.self] = newValue }
+  }
+
+  /// A field inside a tray body reports its focus here (its scroll id, and
+  /// whether it gained or lost focus), so `DashTrayScrollBoundary` can keep
+  /// the field clear of the body's edge fades. `nil` outside a boundary.
+  var dashTrayFocusReport: ((AnyHashable, Bool) -> Void)? {
+    get { self[DashTrayFocusReportKey.self] }
+    set { self[DashTrayFocusReportKey.self] = newValue }
   }
 }

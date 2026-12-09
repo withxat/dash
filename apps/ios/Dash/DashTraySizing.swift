@@ -67,6 +67,13 @@ enum DashTrayScrollBoundaryRules {
   /// as a whole rather than showing a body region too short to read.
   static let minimumBody: CGFloat = 80
 
+  /// How long a resize of the body takes to settle before a focused field is
+  /// revealed against it. The keyboard lift rides `Motion.settle` (a 0.32s
+  /// spring) and the card body `Motion.trayResize` (0.27s); a scroll issued
+  /// while the viewport is still shrinking measures the taller frame and
+  /// leaves the field under the bottom fade.
+  static let revealAfterResize: Duration = .milliseconds(350)
+
   /// The height of the scrolling region, or `nil` for "lay out naturally".
   ///
   /// - `available`: the content budget from `\.dashTrayBodyMaxHeight`; `nil`
@@ -120,8 +127,13 @@ struct DashTrayScrollBoundary<Content: View, Action: View>: View {
   @ViewBuilder let content: () -> Content
   @ViewBuilder let action: () -> Action
   @Environment(\.dashTrayBodyMaxHeight) private var available
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var bodyIdeal: CGFloat = 0
   @State private var actionHeight: CGFloat = 0
+  /// The field that holds focus inside the body, as reported through
+  /// `\.dashTrayFocusReport`.
+  @State private var focusedField: AnyHashable?
+  @State private var pendingReveal: Task<Void, Never>?
 
   private var bodyHeight: CGFloat? {
     DashTrayScrollBoundaryRules.bodyHeight(
@@ -130,24 +142,49 @@ struct DashTrayScrollBoundary<Content: View, Action: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      DashFadedScrollView(
-        surface: DashTheme.Sheet.background,
-        bounceBasedOnSize: true,
-        dismissesKeyboardInteractively: true
-      ) {
-        content()
-          .frame(maxWidth: .infinity, alignment: .top)
-          .background {
-            GeometryReader { proxy in
-              Color.clear.preference(
-                key: DashTrayBoundaryBodyIdealKey.self, value: proxy.size.height)
+      ScrollViewReader { proxy in
+        DashFadedScrollView(
+          surface: DashTheme.Sheet.background,
+          bounceBasedOnSize: true,
+          dismissesKeyboardInteractively: true
+        ) {
+          content()
+            .frame(maxWidth: .infinity, alignment: .top)
+            .background {
+              GeometryReader { proxy in
+                Color.clear.preference(
+                  key: DashTrayBoundaryBodyIdealKey.self, value: proxy.size.height)
+              }
             }
+        }
+        // An exact height, not a cap: inside the card's scroll the incoming
+        // proposal carries no useful height, and a `maxHeight` would leave a
+        // greedy scroll view to resolve against whatever it was handed.
+        .frame(height: bodyHeight)
+        // A raised keyboard shrinks the body *after* the field took focus, so
+        // the field that was in view can end up under the bottom edge fade,
+        // its text blurred while the user types. Reveal it on a focus change
+        // at once, and on a resize once the resize has settled.
+        .onChange(of: focusedField) { reveal(using: proxy) }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _ in
+          pendingReveal?.cancel()
+          guard focusedField != nil else { return }
+          pendingReveal = Task { @MainActor in
+            try? await Task.sleep(for: DashTrayScrollBoundaryRules.revealAfterResize)
+            guard !Task.isCancelled else { return }
+            reveal(using: proxy)
           }
+        }
       }
-      // An exact height, not a cap: inside the card's scroll the incoming
-      // proposal carries no useful height, and a `maxHeight` would leave a
-      // greedy scroll view to resolve against whatever it was handed.
-      .frame(height: bodyHeight)
+      .environment(
+        \.dashTrayFocusReport,
+        { id, focused in
+          if focused {
+            focusedField = id
+          } else if focusedField == id {
+            focusedField = nil
+          }
+        })
 
       action()
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
@@ -158,6 +195,16 @@ struct DashTrayScrollBoundary<Content: View, Action: View>: View {
     .onPreferenceChange(DashTrayBoundaryBodyIdealKey.self) { ideal in
       guard DashTrayMeasuredHeight.shouldCommit(bodyIdeal, ideal) else { return }
       bodyIdeal = ideal
+    }
+  }
+
+  /// Minimal scroll: a field already clear of both fades does not move. The
+  /// field's scroll target reaches one fade depth past it on each side, so
+  /// "visible" means clear of the fade, not merely on screen.
+  private func reveal(using proxy: ScrollViewProxy) {
+    guard let focusedField, bodyHeight != nil else { return }
+    withAnimation(reduceMotion ? nil : DashTheme.Motion.settle) {
+      proxy.scrollTo(focusedField)
     }
   }
 }

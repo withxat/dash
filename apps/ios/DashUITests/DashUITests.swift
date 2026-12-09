@@ -258,6 +258,33 @@ final class DashUITests: XCTestCase {
     XCTAssertTrue(app.buttons["dns-record-dns-zone-docs-www"].waitForExistence(timeout: 2))
   }
 
+  /// A raised keyboard shrinks the tray body after a low field takes focus.
+  /// The field must end clear of the body's bottom edge fade, not under it
+  /// with its text blurred while the user types.
+  func testTrayKeepsFocusedFieldClearOfTheBodyFade() {
+    let app = XCUIApplication()
+    launch(app, arguments: ["-uiTestDeferredDeletion"])
+
+    let add = app.buttons["New DNS record"]
+    XCTAssertTrue(Self.waitForHittable(add))
+    add.tap()
+    let address = app.textFields["Address"]
+    XCTAssertTrue(Self.waitForHittable(address))
+    address.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+
+    // The action band starts `actionBandGap` (28pt) above Save, and the body's
+    // last `DashScrollEdgeFadeMetrics.thickness` (28pt) above that is the fade.
+    let save = app.buttons["Save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 3))
+    let fadeTop = { save.frame.minY - 28 - 28 + 1 }
+    let deadline = Date().addingTimeInterval(3)
+    while address.frame.maxY > fadeTop(), Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    XCTAssertLessThanOrEqual(address.frame.maxY, fadeTop())
+  }
+
   func testPrimaryTabsSurviveFeaturePop() {
     let app = XCUIApplication()
     launch(app, arguments: ["-ui-preview"])

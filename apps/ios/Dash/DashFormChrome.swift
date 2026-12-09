@@ -295,6 +295,10 @@ struct DashFormField: View {
   /// finishes the step instead of leaving the user to find the pill.
   var onDone: (() -> Void)? = nil
   @FocusState private var isFocused: Bool
+  @Environment(\.dashTrayFocusReport) private var reportFocus
+  /// This field's scroll target inside a tray body (`DashTrayScrollBoundary`).
+  @State private var scrollID = UUID()
+  @State private var height: CGFloat = 0
 
   private var displayedLabel: String { DashL10n.ui(label) }
 
@@ -322,6 +326,18 @@ struct DashFormField: View {
         .clipShape(
           RoundedRectangle(cornerRadius: DashTheme.Sheet.fieldRadius, style: .continuous))
     }
+    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+    // The scroll target: a clear layer one edge-fade depth taller than the
+    // field on each side, so a revealed field stops clear of the body's fades
+    // instead of just inside them. It must be its own taller view — padding
+    // the field out and back in leaves the id on a view whose frame is the
+    // field's, and the reveal then stops with the field under the fade.
+    .background {
+      Color.clear
+        .frame(height: height + 2 * DashScrollEdgeFadeMetrics.thickness)
+        .id(scrollID)
+    }
+    .onChange(of: isFocused) { _, focused in reportFocus?(scrollID, focused) }
   }
 }
 
