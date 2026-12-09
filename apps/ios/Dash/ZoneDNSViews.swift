@@ -137,6 +137,8 @@ struct DNSRecordsView: View {
               }
             }
             .buttonStyle(DashSurfaceButtonStyle())
+            // The record's tray grows out of this row and returns to it.
+            .dashTraySource(id: Self.traySourceID(zoneID: zoneID, for: record), cornerRadius: 16)
             .accessibilityIdentifier("dns-record-\(record.id)")
             .contextMenu {
               dnsRecordContextMenu(record)
@@ -179,12 +181,15 @@ struct DNSRecordsView: View {
         ]
         : []
     )
+    // No tone on this line: the tray is a neutral surface, its primary pill is
+    // ink, and the only colour is the object's own (the orange proxy cloud on
+    // the row) and danger red.
     .dashTray(
       item: $selected,
-      title: { _ in "DNS record" },
-      tone: FeatureVisualIdentity.tone(for: .zones),
+      title: { $0.name },
+      source: { Self.traySourceID(zoneID: zoneID, for: $0) },
       content: { record in
-        DNSRecordEditor(zoneID: zoneID, record: record) {
+        DNSRecordTray(zoneID: zoneID, record: record) {
           model.featureCache.remove(FeatureCacheKey.dnsRecords(zoneID))
           Task { await load(force: true) }
         }
@@ -193,7 +198,7 @@ struct DNSRecordsView: View {
     .dashTray(
       item: $lockedRecord,
       title: { _ in "DNS record" },
-      tone: FeatureVisualIdentity.tone(for: .zones),
+      source: { Self.traySourceID(zoneID: zoneID, for: $0) },
       content: { record in
         DashDetailTray(
           fields: [
@@ -213,10 +218,7 @@ struct DNSRecordsView: View {
         }
       }
     )
-    .dashTray(
-      isPresented: $createsRecord, title: "New DNS record",
-      tone: FeatureVisualIdentity.tone(for: .zones)
-    ) {
+    .dashTray(isPresented: $createsRecord, title: "New DNS record") {
       DNSRecordEditor(zoneID: zoneID, record: nil) {
         model.featureCache.remove(FeatureCacheKey.dnsRecords(zoneID))
         Task { await load(force: true) }
@@ -267,6 +269,10 @@ struct DNSRecordsView: View {
           generation: generation)
       }
     }
+  }
+
+  private static func traySourceID(zoneID: String, for record: DNSRecord) -> String {
+    "dns-record-\(zoneID)-\(record.id)"
   }
 
   private func recordTypesCard(
@@ -795,9 +801,161 @@ func dnsRecordSubtitle(_ record: DNSRecord) -> String {
   return base
 }
 
+/// What a record's content is called, by type: an A record has an address, a
+/// CNAME a target. "Content" is Cloudflare's own word for the rest.
+func dnsRecordContentLabel(type: String) -> String {
+  switch type {
+  case "A", "AAAA": DashL10n.string("Address")
+  case "CNAME": DashL10n.string("Target")
+  case "MX": DashL10n.string("Mail server")
+  default: DashL10n.string("Content")
+  }
+}
+
+/// The TTLs worth offering, plus whatever the record already has. Cloudflare
+/// pins proxied records to 300s and ignores the field, so this only matters
+/// for DNS-only records — the TXT verification, the MX, the unproxied CNAME.
+/// A record set elsewhere to a value not on this list keeps it rather than
+/// being silently rewritten to Auto on the next save.
+enum DNSRecordTTL {
+  static func options(including ttl: Int) -> [(label: String, seconds: Int)] {
+    var options: [(label: String, seconds: Int)] = [
+      ("Auto", 1), ("1 min", 60), ("5 min", 300), ("30 min", 1800),
+      ("1 hour", 3600), ("12 hours", 43200), ("1 day", 86400),
+    ]
+    if !options.contains(where: { $0.seconds == ttl }) {
+      options.append((DashL10n.string("\(ttl)s"), ttl))
+      options.sort { $0.seconds < $1.seconds }
+    }
+    return options
+  }
+
+  /// The localized label a fact row shows for `ttl`.
+  static func label(for ttl: Int) -> String {
+    DashL10n.ui(options(including: ttl).first { $0.seconds == ttl }?.label ?? "Auto")
+  }
+}
+
+private enum DNSRecordTrayStep: Hashable, Sendable {
+  case facts
+  case edit
+}
+
+/// One existing record's tray: what the record is, then — one step in — the
+/// form that changes it. Reading a record and editing it are different jobs,
+/// and the old single form made every tap on a row open seven inputs. The
+/// facts step is short; the edit step grows the same card and its header
+/// circle becomes Back. Backing out discards unsaved edits.
+struct DNSRecordTray: View {
+  @Environment(AppModel.self) private var model
+  @Environment(\.dashTrayDismiss) private var dismiss
+  let zoneID: String
+  let record: DNSRecord
+  let saved: () -> Void
+  @State private var path: [DNSRecordTrayStep] = []
+
+  private var requiredWriteScopes: Set<String> {
+    writeScopes(for: .dns(zoneID))
+  }
+
+  private var allowsWrites: Bool {
+    model.hasScopes(requiredWriteScopes)
+  }
+
+  var body: some View {
+    DashTrayFlow(
+      root: DNSRecordTrayStep.facts, path: $path,
+      role: { $0 == .facts ? .root : .detail }
+    ) { step in
+      switch step {
+      case .facts:
+        factsStep
+      case .edit:
+        DNSRecordEditor(zoneID: zoneID, record: record, saved: saved)
+      }
+    }
+    // The type cannot change on an existing record, so it lives in the edit
+    // step's title instead of taking a disabled field and a line explaining it.
+    .dashTrayTitle(
+      path.isEmpty ? record.name : DashL10n.string("Edit \(record.type) record"))
+  }
+
+  private var factsStep: some View {
+    DashTrayScrollBoundary {
+      DashTrayFactList(facts: facts)
+    } action: {
+      actions
+        .padding(.top, DashTheme.Sheet.actionBandGap)
+    }
+  }
+
+  private var facts: [DashTrayFact] {
+    var rows = [DashTrayFact(label: DashL10n.string("Type"), value: record.type)]
+    rows.append(
+      DashTrayFact(
+        label: dnsRecordContentLabel(type: record.type),
+        value: dnsRecordCopyableContent(record),
+        copies: dnsRecordCopyableContent(record),
+        copiedMessage: DashL10n.string("Content copied")))
+    if record.type == "MX", let priority = record.data?.priority ?? record.priority {
+      rows.append(
+        DashTrayFact(label: DashL10n.string("Priority"), value: priority.formatted()))
+    }
+    if ["A", "AAAA", "CNAME"].contains(record.type) {
+      rows.append(
+        DashTrayFact(
+          label: DashL10n.string("Proxy"),
+          value: record.proxied == true
+            ? DashL10n.string("Proxied") : DashL10n.string("DNS only")))
+    }
+    rows.append(
+      DashTrayFact(
+        label: DashL10n.string("TTL"), value: DNSRecordTTL.label(for: record.ttl)))
+    return rows
+  }
+
+  @ViewBuilder private var actions: some View {
+    if allowsWrites {
+      // Delete is reversible here — it schedules behind the Undo toast — so it
+      // is the soft danger pill beside Edit, not a solid red confirmation.
+      DashTrayActionPair {
+        DashSecondaryPillButton(title: "Delete", role: .destructive) { delete() }
+          .accessibilityIdentifier("dns-record-delete")
+      } primary: {
+        DashActionButton(title: "Edit") { path.append(.edit) }
+          .accessibilityIdentifier("dns-record-edit")
+      }
+    } else {
+      DashActionButton(
+        title: model.isDemoSession ? "Connect your account" : "Grant access"
+      ) {
+        model.requestAccess(to: requiredWriteScopes)
+      }
+    }
+  }
+
+  private func delete() {
+    guard let accountID = model.activeAccountID else { return }
+    guard
+      model.deferredDeletions.schedule(
+        .dnsRecord(
+          accountID: accountID,
+          zoneID: zoneID,
+          recordID: record.id,
+          recordType: record.type,
+          displayName: record.name)) != nil
+    else { return }
+    dismiss()
+  }
+}
+
+/// The record form: the whole tray when creating, the pushed step of
+/// `DNSRecordTray` when editing. TTL and Comment sit behind More options —
+/// most edits change the name or where it points, and nothing else.
 struct DNSRecordEditor: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dashTrayDismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let zoneID: String
   let record: DNSRecord?
   let saved: () -> Void
@@ -817,6 +975,7 @@ struct DNSRecordEditor: View {
   @State private var ttl: Int
   @State private var error: String?
   @State private var savePhase: DashActionPhase = .idle
+  @State private var showsMoreOptions = false
 
   private var requiredWriteScopes: Set<String> {
     writeScopes(for: .dns(zoneID))
@@ -888,21 +1047,6 @@ struct DNSRecordEditor: View {
       actionPhase: savePhase,
       onSuccessPresentationCompleted: completeSavePresentation,
       canSave: allowsWrites ? canSave : true,
-      deleteMessage: allowsWrites
-        ? record.map {
-          DashL10n.string("Permanently delete the \($0.type) record for \($0.name).")
-        } : nil,
-      deleteError: error,
-      onDelete: allowsWrites ? record.map { rec in { delete(rec) } } : nil,
-      deletionPresentation: .deferToGlobalUndo,
-      secondaryActionTitle: record != nil ? "Copy content" : nil,
-      onSecondaryAction: record.map { rec in
-        {
-          UIPasteboard.general.string = dnsRecordCopyableContent(rec)
-          DashDelight.lightImpact()
-          model.toasts.success(DashL10n.string("Content copied"))
-        }
-      },
       onSave: {
         if allowsWrites {
           Task { await save() }
@@ -911,7 +1055,7 @@ struct DNSRecordEditor: View {
         }
       },
       content: {
-        VStack(spacing: 14) {
+        DashTrayFieldStack {
           if !allowsWrites {
             DashNotice(
               kind: .warning,
@@ -924,75 +1068,86 @@ struct DNSRecordEditor: View {
 
           Group {
             // Cloudflare stopped accepting a type change on update (end of life
-            // 2026-06-30), so an existing record keeps its type: the PUT would
-            // only fail. Changing it means deleting and creating a new record.
-            DashFormMenuField(
-              label: "Type", selection: $type,
-              options: record.map { [$0.type] }
-                ?? [
+            // 2026-06-30), so only a new record chooses one. An existing record
+            // states its type in the tray title; changing it means deleting the
+            // record and creating another.
+            if record == nil {
+              DashFormMenuField(
+                label: "Type", selection: $type,
+                options: [
                   "A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA", "HTTPS", "SVCB", "PTR",
                 ]
-            )
-            .disabled(record != nil)
-            .onChange(of: type) { _, next in
-              guard record == nil else { return }
-              if next == "HTTPS" || next == "SVCB" {
-                if target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                  target = "."
-                }
-                if priorityText == "10" {
-                  priorityText = "1"
+              )
+              .onChange(of: type) { _, next in
+                if next == "HTTPS" || next == "SVCB" {
+                  if target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    target = "."
+                  }
+                  if priorityText == "10" {
+                    priorityText = "1"
+                  }
                 }
               }
-            }
-            if record != nil {
-              Text(
-                DashL10n.string(
-                  "To change the type, delete this record and create a new one.")
-              )
-              .dashTextStyle(.caption)
-              .foregroundStyle(DashTheme.subtle)
-              .fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             DashFormField(label: "Name", text: $name)
 
             if isSRV {
-              DashFormField(label: "Priority", text: $priorityText, keyboard: .numberPad)
-              DashFormField(label: "Weight", text: $weightText, keyboard: .numberPad)
-              DashFormField(label: "Port", text: $portText, keyboard: .numberPad)
+              // Three short numbers share one row, so the step stays three
+              // rows of input rather than five.
+              HStack(alignment: .top, spacing: 12) {
+                DashFormField(label: "Priority", text: $priorityText, keyboard: .numberPad)
+                DashFormField(label: "Weight", text: $weightText, keyboard: .numberPad)
+                DashFormField(label: "Port", text: $portText, keyboard: .numberPad)
+              }
               DashFormField(label: "Target", text: $target)
             } else if isCAA {
-              DashFormField(label: "Flags", text: $caaFlagsText, keyboard: .numberPad)
-              DashFormMenuField(label: "Tag", selection: $caaTag, options: caaTagOptions)
+              HStack(alignment: .top, spacing: 12) {
+                DashFormField(label: "Flags", text: $caaFlagsText, keyboard: .numberPad)
+                DashFormMenuField(label: "Tag", selection: $caaTag, options: caaTagOptions)
+              }
               DashFormField(label: "Value", text: $caaValue)
             } else if isServiceBinding {
-              DashFormField(label: "Priority", text: $priorityText, keyboard: .numberPad)
-              DashFormField(label: "Target", text: $target)
-              DashFormField(label: "Parameters", text: $svcValue)
-            } else {
-              if isMX {
+              HStack(alignment: .top, spacing: 12) {
                 DashFormField(label: "Priority", text: $priorityText, keyboard: .numberPad)
+                  .frame(maxWidth: 96)
+                DashFormField(label: "Target", text: $target)
               }
-              DashFormField(
-                label: isMX ? "Mail server" : "Content",
-                text: $content)
+              DashFormField(label: "Parameters", text: $svcValue)
+            } else if isMX {
+              HStack(alignment: .top, spacing: 12) {
+                DashFormField(label: "Priority", text: $priorityText, keyboard: .numberPad)
+                  .frame(maxWidth: 96)
+                DashFormField(label: dnsRecordContentLabel(type: type), text: $content)
+              }
+            } else {
+              DashFormField(label: dnsRecordContentLabel(type: type), text: $content)
             }
 
             if supportsProxy {
               // Unproxying publishes the origin IP, and putting the record back
               // behind the proxy does not unpublish it — scanners keep the answer.
               DashToggleRow(
-                title: "Proxied",
+                title: DashL10n.string("Proxied through Cloudflare"),
                 subtitle: proxied ? nil : "Exposes the origin IP, permanently",
                 isOn: $proxied)
             }
 
-            DashFormMenuField(
-              label: "TTL", selection: ttlSelection, options: ttlOptions.map(\.label))
-
-            DashFormField(label: "Comment", text: $comment)
+            if showsMoreOptions {
+              DashFormMenuField(
+                label: "TTL", selection: ttlSelection, options: ttlOptions.map(\.label)
+              )
+              .transition(.opacity)
+              DashFormField(label: "Comment", text: $comment)
+                .transition(.opacity)
+            } else {
+              DashTrayDisclosureButton(title: DashL10n.string("More options")) {
+                withAnimation(reduceMotion ? nil : DashTheme.Motion.morph) {
+                  showsMoreOptions = true
+                }
+              }
+              .accessibilityIdentifier("dns-record-more-options")
+            }
           }
           .disabled(!allowsWrites)
 
@@ -1014,21 +1169,8 @@ struct DNSRecordEditor: View {
     return options
   }
 
-  /// The TTLs worth offering, plus whatever the record already has. Cloudflare
-  /// pins proxied records to 300s and ignores the field, so this only matters
-  /// for DNS-only records — the TXT verification, the MX, the unproxied CNAME.
-  /// A record set elsewhere to a value not on this list keeps it rather than
-  /// being silently rewritten to Auto on the next save.
   private var ttlOptions: [(label: String, seconds: Int)] {
-    var options: [(label: String, seconds: Int)] = [
-      ("Auto", 1), ("1 min", 60), ("5 min", 300), ("30 min", 1800),
-      ("1 hour", 3600), ("12 hours", 43200), ("1 day", 86400),
-    ]
-    if !options.contains(where: { $0.seconds == ttl }) {
-      options.append((DashL10n.string("\(ttl)s"), ttl))
-      options.sort { $0.seconds < $1.seconds }
-    }
-    return options
+    DNSRecordTTL.options(including: ttl)
   }
 
   private var ttlSelection: Binding<String> {
@@ -1137,25 +1279,6 @@ struct DNSRecordEditor: View {
     }
     savePhase = .idle
     saved()
-    dismiss()
-  }
-
-  private func delete(_ record: DNSRecord) {
-    guard allowsWrites else {
-      model.requestAccess(to: requiredWriteScopes)
-      return
-    }
-    guard let accountID = model.activeAccountID else { return }
-    error = nil
-    guard
-      model.deferredDeletions.schedule(
-        .dnsRecord(
-          accountID: accountID,
-          zoneID: zoneID,
-          recordID: record.id,
-          recordType: record.type,
-          displayName: record.name)) != nil
-    else { return }
     dismiss()
   }
 }

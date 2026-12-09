@@ -41,7 +41,7 @@ final class DashUITests: XCTestCase {
     XCTAssertTrue(Self.waitForHittable(record))
     record.tap()
 
-    let delete = app.buttons["dash-tray-header-delete"]
+    let delete = app.buttons["dns-record-delete"]
     XCTAssertTrue(Self.waitForHittable(delete))
     delete.tap()
   }
@@ -588,9 +588,8 @@ final class DashUITests: XCTestCase {
     XCTAssertTrue(Self.waitForHittable(inactiveAccount))
     inactiveAccount.tap()
 
-    // Detail step: the same circle wearing the same ✕, now doing the back
-    // job (only the label and identifier say so) — and no footer Cancel whose
-    // only job is going back.
+    // Detail step: the same circle now wears ‹ and does the back job — and no
+    // footer Cancel whose only job is going back.
     let back = app.buttons["dash.tray.back"]
     XCTAssertTrue(back.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["dash.tray.close"].exists)
@@ -843,10 +842,10 @@ final class DashUITests: XCTestCase {
     XCTAssertTrue(Self.waitForHittable(tunnelsToggle))
   }
 
-  /// Registrar has no Resources row: the zone's Registration card is the only
+  /// Registrar has no Resources row: the zone's Registration chip is the only
   /// door into a registration, and it only opens for a name this account
   /// registered with Cloudflare.
-  func testZoneRegistrationCardOpensRegistrarDetail() {
+  func testZoneRegistrationChipOpensRegistrarDetail() {
     let app = XCUIApplication()
     launch(app, arguments: ["-ui-preview"])
 
@@ -857,18 +856,18 @@ final class DashUITests: XCTestCase {
     XCTAssertTrue(domainRow.waitForExistence(timeout: 5))
     domainRow.tap()
 
-    // The card sits below the hero and the zone tools, and its lookup settles a
-    // frame after the zone does — so wait for it before scrolling toward it.
+    // The Registration chip's tray grows from the chip; its registrar action
+    // is available once the first-party registration lookup has settled.
+    let registrationChip = app.buttons["zone-chip-registration"]
+    XCTAssertTrue(Self.waitForHittable(registrationChip))
+    registrationChip.tap()
+
     let manage = app.buttons["Manage registration"]
-    XCTAssertTrue(manage.waitForExistence(timeout: 5))
-    for _ in 0..<6 where !manage.isHittable {
-      app.swipeUp()
-    }
     XCTAssertTrue(Self.waitForHittable(manage))
     manage.tap()
 
-    // "Registration" is the card's title on both screens; Auto-renew exists
-    // only on the pushed one, seeded from the cached account index.
+    // "Registration" is the tray's title and the registrar screen's section;
+    // Auto-renew exists only on the pushed one, seeded from the cached index.
     XCTAssertTrue(app.staticTexts["Auto-renew"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Home"].waitForNonExistence(timeout: 2))
 

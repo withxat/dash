@@ -10,6 +10,51 @@ enum ZoneActionsNoticeRules {
   }
 }
 
+/// The reference facts behind the chips under the domain card. They are looked
+/// up, not browsed, so they live one tap away in a tray that grows out of the
+/// chip instead of standing on the page as three titled groups above the
+/// actions the page is for.
+private enum ZoneFactsTray: String, Identifiable, Equatable {
+  case nameservers
+  case identifiers
+  case registration
+
+  /// The cold reserve: every chip a zone can have.
+  static let allChips: [ZoneFactsTray] = [.nameservers, .identifiers, .registration]
+
+  var id: String { rawValue }
+
+  /// Zone-scoped because covered zone pages can remain mounted in the stack.
+  func sourceID(zoneID: String) -> String {
+    "zone-facts-\(zoneID)-\(rawValue)"
+  }
+
+  /// Catalog key; the chip and the tray chrome localize it.
+  var title: String {
+    switch self {
+    case .nameservers: "Nameservers"
+    case .identifiers: "Identifiers"
+    case .registration: "Registration"
+    }
+  }
+}
+
+/// Leaves the Registration tray, then opens the registrar screen — the only
+/// door into it, and only for a name this account registered with Cloudflare.
+private struct ZoneManageRegistrationButton: View {
+  @Environment(\.dashTrayDismissAfter) private var dismissAfter
+  let domain: String
+
+  var body: some View {
+    DashNavigationSource(
+      destination: .registrarDomain(domain),
+      schedule: dismissAfter
+    ) { navigate in
+      DashActionButton(title: "Manage registration", action: navigate)
+    }
+  }
+}
+
 struct ZoneDetailView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.destinationNavigator) private var navigator
@@ -97,6 +142,7 @@ struct ZoneDetailView: View {
   /// section paints placeholder rows from the first frame the zone is on screen
   /// instead of inserting a card under the hero when the answer arrives.
   @State private var rdapPhase: DashSectionPhase = .loading
+  @State private var factsTray: ZoneFactsTray?
 
   /// Whether this zone has a Web Analytics site, and so whether its row exists.
   /// The lookup is account-wide and session-cached, so it costs one request per
@@ -195,6 +241,12 @@ struct ZoneDetailView: View {
     }
     .task { await load() }
     .task { await resolveWebAnalytics() }
+    .dashTray(
+      item: $factsTray,
+      title: { $0.title },
+      source: { $0.sourceID(zoneID: zoneID) },
+      content: { tray in zoneFactsTrayContent(tray) }
+    )
     .overlay {
       if showsCustomizeOverlay {
         DomainCardColorCustomizeOverlay(
@@ -424,9 +476,9 @@ struct ZoneDetailView: View {
       in: recentsRaw)
   }
 
-  /// Fuller first-paint reserve (2B): hero + identifiers + quick actions.
-  /// Non-active setup chrome and registration replace/remove slots on handoff;
-  /// registration itself stays section-cold after the zone lands.
+  /// Fuller first-paint reserve: hero + reference chips + the actions card.
+  /// Non-active setup chrome replaces the chips on handoff; registration stays
+  /// section-cold inside its tray after the zone lands.
   @ViewBuilder
   private func zoneDetailBody(mode: DashBodyMode) -> some View {
     // One stable seat spans placeholder → live so an in-flight compositor
@@ -438,26 +490,23 @@ struct ZoneDetailView: View {
     .dashBodySlot(reduceMotion: reduceMotion)
 
     if mode.isPlaceholder {
-      identifiersGroup
+      zoneFactChips(ZoneFactsTray.allChips, live: false)
         .dashBodyPlaceholder(true)
-        .dashSectionBoundary()
+        .dashItemBoundary()
         .dashBodySlot(reduceMotion: reduceMotion)
     } else if let zone = displayedZone {
       if isActive(zone) {
-        identifiersGroup
-          .dashSectionBoundary()
+        zoneFactChips(factChips(for: zone))
+          .dashItemBoundary()
           .dashBodySlot(reduceMotion: reduceMotion)
-        if let servers = zone.nameServers, !servers.isEmpty {
-          ZoneNameserversGroup(servers: servers)
-            .dashSectionBoundary()
-            .dashBodySlot(reduceMotion: reduceMotion)
-        }
-        registrationGroup()
       } else {
         // Dash only serves active domains. Everything else is setup chrome:
         // nameservers while Cloudflare still needs them, then abandon — no
         // DNS / traffic / WAF / cache / settings. The Actions slot below
         // renders the tools frozen under a guidance veil instead.
+        //
+        // The name servers stay on the page here, not behind a chip: pointing
+        // the registrar at them is the one thing a pending domain asks for.
         if needsActivation(zone) {
           if let servers = zone.nameServers, !servers.isEmpty {
             ZoneNameserversGroup(servers: servers)
@@ -465,8 +514,8 @@ struct ZoneDetailView: View {
               .dashBodySlot(reduceMotion: reduceMotion)
           }
         }
-        identifiersGroup
-          .dashSectionBoundary()
+        zoneFactChips([.identifiers])
+          .dashItemBoundary()
           .dashBodySlot(reduceMotion: reduceMotion)
         if featureAllowsWrites {
           abandonSetupRow
@@ -518,53 +567,95 @@ struct ZoneDetailView: View {
     )
   }
 
-  /// Zone and account IDs for GraphQL / API probes. Tap a row to copy — same
-  /// surface pattern as Tunnel detail's Tunnel ID row.
-  private var identifiersGroup: some View {
-    DashInfoGroup(title: "Identifiers") {
-      zoneIDRow
-      if let accountID = model.activeAccountID, !accountID.isEmpty {
-        accountIDRow(accountID)
+  /// Which reference trays this zone has. Registration follows its lookup:
+  /// present while it runs or failed, gone once it settles on no public record.
+  private func factChips(for zone: CloudflareZone) -> [ZoneFactsTray] {
+    var chips: [ZoneFactsTray] = []
+    if let servers = zone.nameServers, !servers.isEmpty { chips.append(.nameservers) }
+    chips.append(.identifiers)
+    if registrarRegistration != nil || rdapPhase != .content || rdap != nil {
+      chips.append(.registration)
+    }
+    return chips
+  }
+
+  /// Bounded (at most three), so an eager row is fine. A narrow phone or a
+  /// large text size scrolls the row instead of squeezing the labels; a row
+  /// that fits does not scroll at all.
+  ///
+  /// Only live chips are tray sources. The cold reserve registers under its
+  /// own ids: the source registry is keyed by id alone, so a placeholder chip
+  /// leaving after its live twin arrived would withdraw the live chip's frame.
+  private func zoneFactChips(_ chips: [ZoneFactsTray], live: Bool = true) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(chips) { chip in
+          Button {
+            factsTray = chip
+          } label: {
+            Text(DashL10n.ui(chip.title))
+              .dashTextStyle(.supportingSemibold)
+              .foregroundStyle(DashTheme.strong)
+              .lineLimit(1)
+              .fixedSize()
+              .padding(.horizontal, 14)
+              .frame(height: 36)
+              .background(DashTheme.homeCardSurface, in: Capsule())
+              .dashShadow(.border, in: Capsule())
+              // The visible capsule is the source; the hit target around it is
+              // not, or the tray would grow from a rect 8pt taller than the chip.
+              .dashTraySource(
+                id: live
+                  ? chip.sourceID(zoneID: zoneID)
+                  : "placeholder-\(chip.sourceID(zoneID: zoneID))"
+              )
+              .dashCompactHitTarget()
+          }
+          .buttonStyle(DashPressButtonStyle())
+          .accessibilityIdentifier("zone-chip-\(chip.rawValue)")
+        }
       }
     }
+    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    // The chips' border sits on the capsule edge; the scroll view must not
+    // shave it.
+    .scrollClipDisabled()
   }
 
-  private var zoneIDRow: some View {
-    Button(action: copyZoneID) {
-      DashInfoRow("Zone ID", value: zoneID, mono: true)
+  @ViewBuilder
+  private func zoneFactsTrayContent(_ tray: ZoneFactsTray) -> some View {
+    switch tray {
+    case .nameservers:
+      VStack(spacing: DashTheme.Spacing.itemGap) {
+        ForEach(displayedZone?.nameServers ?? [], id: \.self) { server in
+          DashTrayCopyRow(
+            value: server, copiedMessage: DashL10n.string("Name server copied"))
+        }
+      }
+      .dashTrayDescription(
+        DashL10n.string(
+          "Cloudflare assigned these name servers to \(headerTitle). Tap one to copy it."))
+    case .identifiers:
+      // For GraphQL / API probes. Labels are catalog keys; the row localizes.
+      VStack(spacing: DashTheme.Spacing.itemGap) {
+        DashTrayCopyRow(
+          label: "Zone ID", value: zoneID,
+          copiedMessage: DashL10n.string("Zone ID copied"))
+        if let accountID = model.activeAccountID, !accountID.isEmpty {
+          DashTrayCopyRow(
+            label: "Account ID", value: accountID,
+            copiedMessage: DashL10n.string("Account ID copied"))
+        }
+      }
+    case .registration:
+      registrationTrayContent
     }
-    .buttonStyle(DashSurfaceButtonStyle())
-    .accessibilityLabel(DashL10n.string("Zone ID, \(zoneID)"))
-    .accessibilityAction(named: DashL10n.string("Copy zone ID")) { copyZoneID() }
-  }
-
-  private func accountIDRow(_ accountID: String) -> some View {
-    Button {
-      copyAccountID(accountID)
-    } label: {
-      DashInfoRow("Account ID", value: accountID, mono: true)
-    }
-    .buttonStyle(DashSurfaceButtonStyle())
-    .accessibilityLabel(DashL10n.string("Account ID, \(accountID)"))
-    .accessibilityAction(named: DashL10n.string("Copy account ID")) {
-      copyAccountID(accountID)
-    }
-  }
-
-  private func copyZoneID() {
-    UIPasteboard.general.string = zoneID
-    model.toasts.success(DashL10n.string("Zone ID copied"))
-  }
-
-  private func copyAccountID(_ accountID: String) {
-    UIPasteboard.general.string = accountID
-    model.toasts.success(DashL10n.string("Account ID copied"))
   }
 
   private func zoneHero(_ zone: CloudflareZone) -> some View {
     let status = (zone.status ?? "unknown").capitalized
     let plan = zone.plan?.name
-    // Nameserver count stays off the tile — the Nameservers group below owns that.
+    // Nameserver count stays off the tile — the Nameservers chip owns that.
     return DomainCardFace(
       name: zone.name,
       status: status,
@@ -575,23 +666,21 @@ struct ZoneDetailView: View {
     )
   }
 
+  /// One white card and no title band: the list is what this page is for, and
+  /// a band naming it "Actions" labelled the only thing under the domain card.
   @ViewBuilder
   private func primaryActions(mode: DashBodyMode) -> some View {
-    DashListGroupHeader(title: DashL10n.ui("Actions"))
-      .dashTwoToneHeaderBand()
-      .dashSectionBoundary()
-      .dashBodySlot(reduceMotion: reduceMotion)
-    // One container, so the notice is one veil over the whole group: a
-    // modifier on the bare `ForEach` is applied to every row, which repeated
-    // the clock and its copy once per action. The list is bounded
-    // (`allTools`), so an eager stack costs nothing here.
+    // One container, so the notice is one veil over the whole card: a modifier
+    // on the bare `ForEach` is applied to every row, which repeated the clock
+    // and its copy once per action. The list is bounded (`allTools`), so an
+    // eager stack costs nothing here.
     VStack(spacing: 0) {
       dashModeListRows(
         mode: mode,
         items: tools,
         placeholderRows: Self.allTools.count,
         reduceMotion: reduceMotion,
-        frame: .twoTone
+        inset: false
       ) { tool in
         let destination = tool.route(zoneID)
         DashListGroupLink(value: destination) {
@@ -602,6 +691,10 @@ struct ZoneDetailView: View {
         }
       }
     }
+    // Rows on a card surface take the card row seat, placeholders included.
+    .environment(\.dashTwoToneListRows, true)
+    .padding(.horizontal, 16)
+    .background(DashTheme.homeCardSurface)
     // Non-active zones keep these exact live rows as the stable ground that
     // activation will unlock. The neutral local notice owns interaction and
     // VoiceOver while reusing the cold empty/error wash above the rows.
@@ -609,12 +702,11 @@ struct ZoneDetailView: View {
       actionsActivationNotice(mode: mode),
       icon: SolarAsset.Content.clock
     )
-    // The veil is a rectangle; trim it to the plate it covers.
-    .clipShape(
-      .rect(
-        bottomLeadingRadius: DashTheme.Radius.card,
-        bottomTrailingRadius: DashTheme.Radius.card,
-        style: .continuous))
+    // The veil is a rectangle; trim it to the card it covers.
+    .clipShape(RoundedRectangle(cornerRadius: DashTheme.Radius.card, style: .continuous))
+    .dashShadow(.border)
+    .dashSectionBoundary()
+    .dashBodySlot(reduceMotion: reduceMotion)
   }
 
   private func isActive(_ zone: CloudflareZone) -> Bool {
@@ -719,79 +811,116 @@ struct ZoneDetailView: View {
     )
   }
 
-  /// Registration is a *secondary* fetch inside an already-loaded detail, so it
-  /// carries its own phase: placeholders while the lookup runs, the fields when
-  /// it answers, the failure veiled over those same placeholders when it
-  /// doesn't. Only a settled-empty lookup drops the section entirely — an
-  /// answer of “no public record” is not worth a permanent card.
-  ///
-  /// Both paths share one frame and one placeholder count, so the section never
-  /// changes shape depending on which source answered.
-  @ViewBuilder
-  private func registrationGroup() -> some View {
-    if registrarRegistration != nil || rdapPhase != .content || rdap != nil {
-      // First-party path only: the header action pushes registrar detail, and
-      // it is the only way into that screen — Registrar is not a catalog
-      // feature. A domain registered elsewhere has no `/registrar/registrations`
-      // record, so an always-on control would open a screen that 404s.
-      let manageDomain = registrarRegistration?.name
-      if let manageDomain {
-        DashNavigationSource(destination: .registrarDomain(manageDomain)) { navigate in
-          registrationInfoGroup(action: navigate)
+  /// Registration is a *secondary* fetch inside an already-loaded detail, so
+  /// its tray carries the lookup's own phase: a ring while it runs, the facts
+  /// when it answers, the failure and a retry when it does not. Empty and
+  /// failed stay different answers — a lookup that threw never looks like one
+  /// that found nothing.
+  @ViewBuilder private var registrationTrayContent: some View {
+    switch rdapPhase {
+    case .loading:
+      DashLoadingRing(color: DashTheme.subtle)
+        .frame(maxWidth: .infinity, minHeight: DashTheme.Sheet.rowHeight * 2)
+        .accessibilityLabel(DashL10n.string("Loading"))
+    case .failed(let message):
+      VStack(spacing: DashTheme.Sheet.fieldGap) {
+        DashNotice(kind: .error, message: message)
+        DashTrayPillButton(title: "Try again") {
+          Task { await retryRegistration() }
         }
-      } else {
-        registrationInfoGroup(action: nil)
+      }
+    case .content:
+      DashTrayScrollBoundary {
+        DashTrayFactList(facts: registrationFacts)
+      } action: {
+        // First-party path only. A domain registered elsewhere has no
+        // `/registrar/registrations` record, so an always-on control would
+        // open a screen that 404s.
+        if let domain = registrarRegistration?.name {
+          ZoneManageRegistrationButton(domain: domain)
+            .padding(.top, DashTheme.Sheet.actionBandGap)
+        }
       }
     }
   }
 
-  private func registrationInfoGroup(action: (() -> Void)?) -> some View {
-    DashInfoGroup(
-      title: "Registration",
-      phase: rdapPhase,
-      // The four fields below, so the arriving values land on the
-      // placeholder instead of growing the section.
-      placeholderRows: 4,
-      retry: { Task { await retryRegistration() } },
-      actionTitle: action != nil ? "Manage registration" : nil,
-      actionIcon: action != nil ? SolarAsset.globus : nil,
-      action: action
-    ) {
-      if let registration = registrarRegistration {
-        RegistrarRegistrationRows(summary: registration)
-      } else if let registration = rdap {
-        if let registrar = registration.registrar {
-          DashInfoRow("Registrar", value: registrar)
-        }
-        if let expires = registration.expiresOn {
-          DashInfoRow("Expires", value: DashDateFormatting.dateOnly(fromISO8601: expires))
-        }
-        if let registered = registration.registeredOn {
-          DashInfoRow(
-            "Registered", value: DashDateFormatting.dateOnly(fromISO8601: registered))
-        }
-        if let status = registration.status.first {
-          DashInfoRow("Status", value: rdapStatusLabel(status))
-        }
+  /// At most four rows, first-party data first: it is current, never redacted,
+  /// and the registrar screen behind Manage registration holds the rest.
+  private var registrationFacts: [DashTrayFact] {
+    if let summary = registrarRegistration {
+      var rows: [DashTrayFact] = []
+      if let token = summary.statusToken {
+        rows.append(DashTrayFact(label: DashL10n.string("Status"), value: token.label))
       }
+      if let expires = summary.expiresAt {
+        rows.append(
+          DashTrayFact(
+            label: DashL10n.string("Expires"),
+            value: DashDateFormatting.dateOnly(fromISO8601: expires)))
+      }
+      if let locked = summary.locked {
+        rows.append(
+          DashTrayFact(
+            label: DashL10n.string("Transfer lock"),
+            value: locked ? DashL10n.string("On") : DashL10n.string("Off")))
+      }
+      if let privacy = summary.privacyLabel {
+        rows.append(DashTrayFact(label: DashL10n.string("WHOIS privacy"), value: privacy))
+      }
+      return rows
     }
-    .dashSectionBoundary()
+    guard let rdap else { return [] }
+    var rows: [DashTrayFact] = []
+    if let registrar = rdap.registrar {
+      rows.append(DashTrayFact(label: DashL10n.string("Registrar"), value: registrar))
+    }
+    if let expires = rdap.expiresOn {
+      rows.append(
+        DashTrayFact(
+          label: DashL10n.string("Expires"),
+          value: DashDateFormatting.dateOnly(fromISO8601: expires)))
+    }
+    if let registered = rdap.registeredOn {
+      rows.append(
+        DashTrayFact(
+          label: DashL10n.string("Registered"),
+          value: DashDateFormatting.dateOnly(fromISO8601: registered)))
+    }
+    if let status = rdap.status.first {
+      rows.append(DashTrayFact(label: DashL10n.string("Status"), value: rdapStatusLabel(status)))
+    }
+    return rows
   }
 }
 
-/// Assigned-nameserver reference on zone detail — above Registration when the
-/// domain is active, and with the activation chrome while Cloudflare still
-/// needs the records pointed. Cloudflare assigns two, so this stays bounded
-/// and can live in `DashInfoGroup`'s eager stack.
+/// Assigned-nameserver reference for a domain Cloudflare is still waiting on —
+/// on the page, with the activation chrome, because pointing the registrar at
+/// these is the one thing a pending domain asks for. An active domain keeps
+/// them behind its Nameservers chip instead. Cloudflare assigns two, so this
+/// stays bounded and can live in `DashInfoGroup`'s eager stack.
+///
+/// Tap a row to copy — each name goes into the registrar on its own.
 struct ZoneNameserversGroup: View {
   let servers: [String]
+  @Environment(AppModel.self) private var model
 
   var body: some View {
     DashInfoGroup(title: "Nameservers") {
       ForEach(servers, id: \.self) { server in
-        DashInfoRow(value: server, mono: true)
+        Button {
+          copy(server)
+        } label: {
+          DashInfoRow(value: server, mono: true)
+        }
+        .buttonStyle(DashSurfaceButtonStyle())
+        .accessibilityAction(named: DashL10n.string("Copy name server")) { copy(server) }
       }
     }
+  }
+
+  private func copy(_ server: String) {
+    UIPasteboard.general.string = server
+    model.toasts.success(DashL10n.string("Name server copied"))
   }
 }
 
