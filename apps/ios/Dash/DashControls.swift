@@ -316,22 +316,28 @@ private struct DashControlSurface<Trailing: View>: View {
           maxWidth: .infinity,
           minHeight: hasCaption ? nil : DashTheme.Layout.twoToneListRow)
     } else {
+      // The tray pose: the same 52pt seat and 16pt radius as an input, so a
+      // switch among fields is one more field and not a card among them.
       face
         .padding(.horizontal, 16)
-        .padding(.vertical, DashTheme.Spacing.comfortable)
-        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: DashTheme.Sheet.rowHeight)
         .background(
           DashTheme.recessed,
-          in: RoundedRectangle(cornerRadius: DashTheme.Radius.card, style: .continuous))
+          in: RoundedRectangle(cornerRadius: DashTheme.Sheet.fieldRadius, style: .continuous))
     }
   }
 
   private var face: some View {
     HStack(spacing: 16) {
       Text(DashL10n.ui(title))
-        .dashTextStyle(.bodySemibold)
+        .dashTextStyle(inTwoToneList ? .bodySemibold : .trayValue)
         .foregroundStyle(DashTheme.strong)
         .multilineTextAlignment(.leading)
+        // A tray control is a 52pt field, so its title stays on one line;
+        // two-tone page rows keep their established wrapping behavior.
+        .lineLimit(inTwoToneList ? nil : 1)
+        .minimumScaleFactor(inTwoToneList ? 1 : 0.85)
       Spacer(minLength: 12)
       trailing()
     }

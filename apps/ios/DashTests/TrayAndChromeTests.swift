@@ -27,7 +27,7 @@ import UIKit
 @Test func compactTrayKeepsOriginalShellTokens() {
   #expect(DashTheme.Sheet.floatingMargin == 12)
   #expect(DashTheme.Sheet.floatingBottomTuck == 6)
-  #expect(DashTheme.Sheet.scrimOpacity == 0.18)
+  #expect(DashTheme.Sheet.scrimOpacity == 0.10)
   #expect(DashTheme.Sheet.scrimMaterialOpacity == 0.55)
 }
 
@@ -417,6 +417,32 @@ import UIKit
   lease?.adopt(DashTraySharedActionClaim(action: action, frame: .zero))
   lease = nil
   #expect(registry.occupiedID == nil)
+}
+
+@Test @MainActor func trayGrowSourceKeepsItsCornerRadiusWithItsFrame() {
+  let registry = DashTraySourceRegistry()
+  let frame = CGRect(x: 16, y: 300, width: 240, height: 52)
+  registry.record(frame, for: "row")
+  registry.setCornerRadius(16, for: "row")
+
+  #expect(registry.cornerRadius(for: "row") == 16)
+  #expect(
+    registry.presentationFrame(for: "row", in: CGRect(x: 0, y: 0, width: 393, height: 852)) == frame
+  )
+  #expect(
+    DashTraySharedRevealMath.cornerRadius(
+      source: frame, sourceRadius: 16, destination: 36, progress: 0) == 16)
+  #expect(
+    DashTraySharedRevealMath.cornerRadius(
+      source: frame, sourceRadius: 16, destination: 36, progress: 1) == 36)
+  #expect(
+    DashTraySharedRevealMath.cornerRadius(
+      source: frame, destination: 36, progress: 0) == 26)
+
+  registry.removeFrame(for: "row")
+  #expect(registry.cornerRadius(for: "row") == nil)
+  #expect(
+    registry.presentationFrame(for: "row", in: CGRect(x: 0, y: 0, width: 393, height: 852)) == nil)
 }
 
 @Test func successCheckFlightArcsBetweenItsEndpointsWithALateDissolve() {

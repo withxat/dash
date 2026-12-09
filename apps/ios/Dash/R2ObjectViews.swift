@@ -985,7 +985,7 @@ private struct R2AddDomainForm: View {
       canSave: matchedZone != nil,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(
             label: "Hostname",
             text: $hostname,

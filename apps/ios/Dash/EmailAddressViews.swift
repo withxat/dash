@@ -354,7 +354,7 @@ struct EmailAddressAddForm: View {
       canSave: canSave,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(
             label: "Address", text: $email, keyboard: .emailAddress,
             contentType: .emailAddress)

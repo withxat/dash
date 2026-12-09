@@ -425,7 +425,7 @@ private struct KVNamespaceFormSheet: View {
       canSave: canSave,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           if let error {
             DashNotice(kind: .error, message: error)
           }
@@ -1022,7 +1022,7 @@ struct KVCreateKeySheet: View {
         && ttlPreset.isValid(customText: customTTLText),
       onSave: { Task { await create() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           if let error {
             DashNotice(kind: .error, message: error)
           }
@@ -1213,7 +1213,7 @@ private struct KVKeyDetailTray: View {
   var body: some View {
     Group {
       if let loadError, !loaded {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashNotice(kind: .error, message: loadError)
           DashTrayPillButton(title: "Try again") {
             Task { await load() }
@@ -1409,7 +1409,7 @@ struct KVKeyDetailView: View {
         action: { primaryAction() },
         headerDelete: false,
         content: {
-          VStack(alignment: .leading, spacing: 14) {
+          DashTrayFieldStack {
             Group {
               if loaded, let displayIssue {
                 DashNotice(

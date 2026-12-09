@@ -529,7 +529,7 @@ extension RegistrarDomainSummary {
   /// Cloudflare documents exactly one value for `privacy_mode` (`redaction`)
   /// and publishes no enum, so an unrecognised one survives the wire and is
   /// localized at the last render step rather than dropped.
-  fileprivate var privacyLabel: String? {
+  var privacyLabel: String? {
     let raw = (privacyMode ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !raw.isEmpty else { return nil }
     if raw.lowercased() == "redaction" { return DashL10n.string("Redacted") }

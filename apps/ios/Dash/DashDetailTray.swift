@@ -1,5 +1,6 @@
 import CloudflareAPI
 import SwiftUI
+import UIKit
 
 /// One label/value pair in a resource detail tray. Values wrap fully (no line
 /// limit) and stay selectable; `mono` renders monospaced for ids, hashes, tags.
@@ -82,10 +83,11 @@ struct DashDetailFieldList: View {
   let fields: [DashDetailField]
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
+    // No dividers: the label/value pairs are separated by air alone, like
+    // every other block in a tray.
+    VStack(alignment: .leading, spacing: 16) {
+      ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
         fieldRow(field)
-        if index < fields.count - 1 { DashListGroupDivider() }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,17 +98,167 @@ struct DashDetailFieldList: View {
       // Labels are Dash's own copy and localize here, matching DashControlSurface.
       // Values are Cloudflare's data — hostnames, sizes, ETags — and stay verbatim.
       Text(field.verbatimLabel ? field.label : DashL10n.ui(field.label))
-        .dashTextStyle(.footnoteSemibold)
+        .dashTextStyle(.trayLabel)
         .foregroundStyle(DashTheme.subtle)
       Text(field.value)
-        .dashTextStyle(field.mono ? .code : .supporting)
+        .dashTextStyle(field.mono ? .codeBody : .trayValue)
         .foregroundStyle(DashTheme.text)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+// MARK: - Fact and copy rows
+
+/// One short fact in a tray: what it is on the leading edge, its value on the
+/// trailing edge. For a value that needs to wrap in full — a key, a hash, a
+/// header — use `DashDetailField`, which stacks the label over it.
+struct DashTrayFact: Identifiable {
+  let label: String
+  let value: String
+  var mono = false
+  /// The row copies this on tap. Nil is a plain, inert fact.
+  var copies: String? = nil
+  /// Toast shown after a copy.
+  var copiedMessage: String? = nil
+
+  var id: String { label }
+}
+
+/// A tray's read-only facts: 52pt rows, label in `subtle`, value in `text`, no
+/// dividers and no plate — the tray card is the only surface. Keep it to four
+/// rows a step; a fifth fact belongs on the next step or the page.
+struct DashTrayFactList: View {
+  let facts: [DashTrayFact]
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ForEach(facts) { fact in
+        if let copies = fact.copies {
+          Button {
+            copy(copies, message: fact.copiedMessage)
+          } label: {
+            row(fact)
+          }
+          .buttonStyle(DashSurfaceButtonStyle())
+          .accessibilityHint(DashL10n.string("Copies the value"))
+        } else {
+          row(fact)
+        }
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+
+  private func row(_ fact: DashTrayFact) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 16) {
+      Text(DashL10n.ui(fact.label))
+        .dashTextStyle(.trayValue)
+        .foregroundStyle(DashTheme.subtle)
+        // The label never gives way; a long value wraps beside it.
+        .fixedSize()
+      Spacer(minLength: 0)
+      Text(fact.value)
+        .dashTextStyle(fact.mono ? .codeBody : .trayValue)
+        .foregroundStyle(DashTheme.text)
+        .multilineTextAlignment(.trailing)
+        .lineLimit(3)
+        .truncationMode(.middle)
+    }
+    .frame(maxWidth: .infinity, minHeight: DashTheme.Sheet.rowHeight)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+  }
+
+  private func copy(_ value: String, message: String?) {
+    UIPasteboard.general.string = value
+    DashDelight.lightImpact()
+    model.toasts.success(message ?? DashL10n.string("Copied"))
+  }
+}
+
+/// A value the user came to this tray to take away — a name server, an id. The
+/// whole 52pt row is the copy button; an optional label names the value when
+/// the tray's title does not.
+struct DashTrayCopyRow: View {
+  var label: String? = nil
+  let value: String
+  /// Toast shown after the copy.
+  let copiedMessage: String
+  @Environment(AppModel.self) private var model
+
+  var body: some View {
+    Button {
+      UIPasteboard.general.string = value
+      DashDelight.lightImpact()
+      model.toasts.success(copiedMessage)
+    } label: {
+      HStack(spacing: 12) {
+        if let label {
+          Text(DashL10n.ui(label))
+            .dashTextStyle(.trayValue)
+            .foregroundStyle(DashTheme.subtle)
+            .fixedSize()
+        }
+        Text(value)
+          .dashTextStyle(.codeBody)
+          .foregroundStyle(DashTheme.text)
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .frame(maxWidth: .infinity, alignment: label == nil ? .leading : .trailing)
+      }
+      .padding(.horizontal, 16)
+      .frame(maxWidth: .infinity, minHeight: DashTheme.Sheet.rowHeight)
+      .background(
+        DashTheme.recessed,
+        in: RoundedRectangle(cornerRadius: DashTheme.Sheet.fieldRadius, style: .continuous))
+    }
+    .buttonStyle(DashSurfaceButtonStyle())
+    .accessibilityLabel(label.map { "\(DashL10n.ui($0)), \(value)" } ?? value)
+    .accessibilityHint(DashL10n.string("Copies the value"))
+  }
+}
+
+/// The vertical rhythm of a tray form: fields, toggles, and disclosures sit
+/// `fieldGap` apart. Use it instead of a literal `VStack(spacing:)` so every
+/// form in a tray breathes the same.
+struct DashTrayFieldStack<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: DashTheme.Sheet.fieldGap) { content() }
+      .frame(maxWidth: .infinity, alignment: .top)
+  }
+}
+
+/// A quiet row that reveals the rest of a form in place — the fields most
+/// edits never touch. One-way: once open it is gone, and the tray grows to
+/// hold what it revealed.
+struct DashTrayDisclosureButton: View {
+  let title: String
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 8) {
+        Text(DashL10n.ui(title))
+          .dashTextStyle(.trayValue)
+          .foregroundStyle(DashTheme.subtle)
+        Spacer(minLength: 0)
+        SolarIcon(
+          asset: SolarAsset.chevronRight, size: DashTheme.Chevron.compact,
+          color: DashTheme.placeholder
+        )
+        .rotationEffect(.degrees(90))
+      }
+      .frame(maxWidth: .infinity, minHeight: DashTheme.Layout.minimumHitTarget)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(DashSurfaceButtonStyle())
   }
 }
 

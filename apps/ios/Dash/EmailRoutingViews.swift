@@ -2065,7 +2065,7 @@ struct EmailRoutingRuleEditor: View {
       deletionPresentation: .confirmThenExecute,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(label: "Address", text: $localPart, keyboard: .emailAddress)
           Text(verbatim: "@\(zoneName)")
             .dashTextStyle(.footnote)

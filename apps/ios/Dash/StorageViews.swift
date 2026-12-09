@@ -1720,7 +1720,7 @@ struct R2CreateBucketSheet: View {
       canSave: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       onSave: { Task { await create() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           if let error {
             DashNotice(kind: .error, message: error)
           }
@@ -1835,7 +1835,7 @@ struct R2CreateFolderSheet: View {
       canSave: canSave,
       onSave: { Task { await create() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           if let error {
             DashNotice(kind: .error, message: error)
           } else if let notice {

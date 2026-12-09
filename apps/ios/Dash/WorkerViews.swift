@@ -1585,7 +1585,7 @@ struct WorkerAddDomainForm: View {
       canSave: matchedZone != nil,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(
             label: "Hostname",
             text: $hostname,
@@ -1787,7 +1787,7 @@ private struct WorkerAddDomainOrRouteTray: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    DashTrayFieldStack {
       if allowsDomainWrites && allowsRouteWrites {
         Picker(DashL10n.string("Type"), selection: $kind) {
           ForEach(WorkerAddTriggerKind.allCases, id: \.self) { option in
@@ -1876,7 +1876,7 @@ struct WorkerRouteForm: View {
       onDelete: existingRoute != nil ? { Task { await delete() } } : nil,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(
             label: "Pattern",
             text: $pattern,

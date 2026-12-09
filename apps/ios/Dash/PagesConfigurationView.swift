@@ -424,7 +424,7 @@ private struct PagesEnvVarForm: View {
         } : nil,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(label: "Name", text: $name)
             .disabled(isEditing || actionPhase.isActive)
 

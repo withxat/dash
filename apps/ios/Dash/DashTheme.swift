@@ -491,19 +491,40 @@ enum DashTheme {
   }
 
   enum Sheet {
-    /// Body and footer inset inside a floating content tray.
+    /// The one leading edge of a tray: title, description, body, and action
+    /// band all start here. The header used to sit 4pt wider than the body,
+    /// which put two left edges on a card that is one column of text.
     static let content: CGFloat = 24
-    /// Header chrome is optically wider than the body. A 44pt close target has
-    /// a 32pt visible face, so these values put that face at 28pt on a root step
-    /// and 32pt on a detail step.
-    static let headerHorizontal: CGFloat = 28
+    /// Same edge as `content`. The 44pt close target has a 32pt visible face,
+    /// so the header pads `headerHorizontal - 6` on the trailing side to seat
+    /// that face on the edge too.
+    static let headerHorizontal: CGFloat = content
     static let headerTop: CGFloat = 22
-    static let detailHeaderTop: CGFloat = 26
-    static let headerBottom: CGFloat = 6
-    static let descriptionBottom: CGFloat = Spacing.comfortable
-    static let bodyVertical: CGFloat = 16
+    /// Equal to `headerTop`: the header holds still across steps, so a step
+    /// change reads as the body changing inside one surface.
+    static let detailHeaderTop: CGFloat = headerTop
+    /// The title row is 44pt tall around a ~28pt line, so its own slack is
+    /// already 8pt of air under the ink. No hairline closes the header.
+    static let headerBottom: CGFloat = 0
+    /// Title ink to description ink reads as 12pt (4 + the row's 8pt slack).
+    static let descriptionTop: CGFloat = 4
+    /// Description to body reads as 20pt together with `bodyVertical`.
+    static let descriptionBottom: CGFloat = 8
+    /// Body top inset. Title ink to body reads as 20pt (12 + the row's slack).
+    static let bodyVertical: CGFloat = 12
     static let bodyBottom: CGFloat = 24
+    /// Between the two pills of one decision.
     static let actionGap: CGFloat = 16
+    /// Between stacked fields, toggles, and disclosures in a tray body.
+    static let fieldGap: CGFloat = 20
+    /// Body to the action band. Wide on purpose: the band is the tray's one
+    /// decision and must not read as the last field.
+    static let actionBandGap: CGFloat = 28
+    /// Inputs, fact rows, and copy rows share one height.
+    static let rowHeight: CGFloat = 52
+    static let fieldRadius: CGFloat = 16
+    /// Label to its field.
+    static let labelGap: CGFloat = 8
     /// Near-white keeps the floating face distinct from a pure-white canvas;
     /// Dark Mode retains Dash's established surface instead of copying a
     /// light-only web demo.
@@ -515,7 +536,7 @@ enum DashTheme {
     /// Black veil over the page. Kept light on purpose — the material below
     /// already softens the backdrop, and a heavy veil plus full-strength blur
     /// stacks into a muddy slab behind the floating card.
-    static let scrimOpacity: CGFloat = 0.18
+    static let scrimOpacity: CGFloat = 0.10
     /// How hard the material blur paints. Full `.ultraThinMaterial` was the
     /// heavy half of the old scrim; fade it so the page still reads through.
     static let scrimMaterialOpacity: CGFloat = 0.55
@@ -845,6 +866,14 @@ enum DashTextStyle {
   case emptyTitle
   case sheetTitle
   case trayTitle
+  /// The sentence under a tray title.
+  case trayDescription
+  /// A field or fact label inside a tray.
+  case trayLabel
+  /// Input text and fact values inside a tray.
+  case trayValue
+  /// A tray's primary and paired pill labels.
+  case trayAction
   case sectionTitle
   case body
   case bodyMedium
@@ -872,7 +901,11 @@ enum DashTextStyle {
     switch self {
     case .emptyTitle: (24, .bold, .default, .title2)
     case .sheetTitle: (20, .bold, .default, .title3)
-    case .trayTitle: (22, .bold, .default, .title3)
+    case .trayTitle: (22, .semibold, .default, .title3)
+    case .trayDescription: (17, .regular, .default, .body)
+    case .trayLabel: (15, .medium, .default, .subheadline)
+    case .trayValue: (17, .regular, .default, .body)
+    case .trayAction: (19, .semibold, .default, .body)
     case .sectionTitle: (18, .semibold, .default, .headline)
     case .body: (16, .regular, .default, .body)
     case .bodyMedium: (16, .medium, .default, .body)

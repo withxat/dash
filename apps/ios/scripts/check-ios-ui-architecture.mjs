@@ -2778,7 +2778,7 @@ if (
   !customSheet?.includes("entranceRevealOffset = revealOffset") ||
   !customSheet?.includes("entranceRevealOffset ?? revealOffset") ||
   !customSheet?.includes("entranceRevealOffset = nil") ||
-  !customSheet?.includes("guard sharedAction != nil else { return }")
+  !customSheet?.includes("guard revealSourceID != nil else { return }")
 ) {
   issues.push(
     "Standard Tray entrance must start behind the one-rendered-frame barrier with its travel frozen at liftoff, and the live card rect must be observed only for the anchored morph.",
@@ -2833,7 +2833,7 @@ const shellIndex = customSheet?.indexOf("layer: .shell") ?? -1;
 const cardIndex = customSheet?.indexOf("DashSheetCard(") ?? -1;
 const actionIndex = customSheet?.indexOf("layer: .action") ?? -1;
 if (
-  !customSheet?.includes("drawsSurface: !sharedRevealActive") ||
+  !customSheet?.includes("drawsSurface: !shellOwnsSurface") ||
   !customSheet?.includes(
     "sharedRevealProgress: sharedRevealActive ? progress : nil",
   ) ||

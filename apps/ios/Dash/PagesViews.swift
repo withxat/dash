@@ -1488,7 +1488,7 @@ struct PagesAddDomainForm: View {
       canSave: normalized.contains("."),
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(
             label: "Hostname",
             text: $hostname,

@@ -72,7 +72,7 @@ struct AccountSwitchConfirmationActions: View {
 }
 
 /// Sign out is destructive, so it always pairs its danger pill with a Cancel:
-/// the header circle wears the same ✕ at every depth, and a step one tap from
+/// the header circle changes from ✕ to ‹ at depth, and a step one tap from
 /// an irreversible action must state that backing out is still possible.
 /// `cancel` is that step's own way back — a pop in the Profile tray, a
 /// dismissal in Settings.
@@ -2510,7 +2510,7 @@ struct ProfileView: View {
         canSave: !renameText.trimmingCharacters(in: .whitespaces).isEmpty,
         onSave: { Task { await renameAccount() } }
       ) {
-        VStack(spacing: 14) {
+        DashTrayFieldStack {
           if let renameError {
             DashNotice(kind: .error, message: renameError)
           }

@@ -724,7 +724,7 @@ private struct WorkerSecretForm: View {
       onDelete: isEditing && allowsWrites ? { Task { await delete() } } : nil,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(label: "Name", text: $secretName)
             .disabled(isEditing || actionPhase.isActive)
 
@@ -883,7 +883,7 @@ private struct WorkerCronTriggerForm: View {
       canSave: canSave,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           DashFormField(label: "Cron expression", text: $cronText)
             .disabled(actionPhase.isActive)
 

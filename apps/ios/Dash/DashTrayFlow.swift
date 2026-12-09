@@ -103,8 +103,9 @@ private struct DashTrayStepSlide: ViewModifier, Animatable {
 ///   replacement. For two-state morphs (confirm affordances) and terminal
 ///   replacements where "back" would reopen a committed step.
 /// - `root:path:role:` — a route stack. Forward is `path.append`, and the flow
-///   publishes the header back control: at any depth the tray's ✕ pops one step
-///   instead of dismissing (the glyph stays ✕ — see `DashTrayDismissButton`).
+///   publishes the header back control: at any depth the tray's circle pops one
+///   step instead of dismissing (its glyph becomes ‹ — see
+///   `DashTrayDismissButton`).
 ///   Steps gain a directional slide (`trayStepSlide`) so progression and return
 ///   read as travel, not teleport. A caller with a real matched-geometry hero
 ///   opts into `heroMorph`, which removes that competing slide. Terminal

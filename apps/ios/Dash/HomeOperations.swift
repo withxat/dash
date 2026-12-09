@@ -1,5 +1,6 @@
 import CloudflareAPI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - Home operations
@@ -403,7 +404,7 @@ struct HomeZoneModeAction: View {
             }
           }
         ) {
-          VStack(alignment: .leading, spacing: 14) {
+          DashTrayFieldStack {
             if let result {
               DashNotice(kind: .success, message: result)
             } else {
@@ -594,7 +595,7 @@ struct HomeR2UploadSheet: View {
       canSave: uploadedMessage != nil || (!loading && !selectedBucket.isEmpty),
       onSave: performPrimaryAction
     ) {
-      VStack(alignment: .leading, spacing: 14) {
+      DashTrayFieldStack {
         if let uploadedMessage {
           DashNotice(kind: .success, message: uploadedMessage)
         } else {
@@ -1025,7 +1026,7 @@ struct AddDomainSheet: View {
   }
 
   private var formContent: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    DashTrayFieldStack {
       if let error {
         DashNotice(kind: .error, message: error)
       }
@@ -1033,12 +1034,22 @@ struct AddDomainSheet: View {
         label: "Domain",
         text: $name,
         keyboard: .URL,
-        contentType: .URL)
+        contentType: .URL,
+        onDone: submitFromKeyboard)
     }
   }
 
+  /// Done on the keyboard is the pill's tap, under the pill's own gate; an
+  /// implausible name only lowers the keyboard, as before.
+  private func submitFromKeyboard() {
+    guard created == nil, actionPhase == .idle,
+      AddDomainValidation.isPlausibleZoneName(name)
+    else { return }
+    Task { await create() }
+  }
+
   private func successContent(_ zone: CloudflareZone) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
+    DashTrayFieldStack {
       if model.isDemoSession {
         DashNotice(
           kind: .success,
@@ -1053,17 +1064,26 @@ struct AddDomainSheet: View {
             Text("Point the domain's name servers at")
               .dashTextStyle(.footnote)
               .foregroundStyle(DashTheme.subtle)
+            // Each name is pasted into the registrar on its own, so each row
+            // copies itself — the same tap-to-copy surface as zone Identifiers.
             ForEach(servers, id: \.self) { server in
-              Text(server)
-                .dashTextStyle(.code)
-                .foregroundStyle(DashTheme.text)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                  DashTheme.recessed,
-                  in: RoundedRectangle(cornerRadius: DashTheme.Radius.medium, style: .continuous))
+              Button {
+                copyNameServer(server)
+              } label: {
+                Text(server)
+                  .dashTextStyle(.code)
+                  .foregroundStyle(DashTheme.text)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.horizontal, 12)
+                  .padding(.vertical, 10)
+                  .background(
+                    DashTheme.recessed,
+                    in: RoundedRectangle(cornerRadius: DashTheme.Radius.medium, style: .continuous))
+              }
+              .buttonStyle(DashSurfaceButtonStyle())
+              .accessibilityAction(named: DashL10n.string("Copy name server")) {
+                copyNameServer(server)
+              }
             }
           }
         }
@@ -1097,6 +1117,11 @@ struct AddDomainSheet: View {
       guard !error.dashIsCancellation, model.isCurrentAccount(context) else { return }
       self.error = error.dashActionableMessage
     }
+  }
+
+  private func copyNameServer(_ server: String) {
+    UIPasteboard.general.string = server
+    model.toasts.success(DashL10n.string("Name server copied"))
   }
 
   private func completeCreatePresentation() {

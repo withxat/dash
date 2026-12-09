@@ -389,7 +389,7 @@ private struct CachePurgeURLForm: View {
       canSave: parsed.canSubmit,
       onSave: { Task { await purge() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           VStack(alignment: .leading, spacing: 8) {
             HStack {
               Text(DashL10n.string("Asset URLs"))
@@ -2408,7 +2408,7 @@ private struct IPAccessRuleAddForm: View {
       canSave: normalizedInput != nil && !actionPhase.isActive,
       onSave: { Task { await save() } },
       content: {
-        VStack(alignment: .leading, spacing: 14) {
+        DashTrayFieldStack {
           Picker(DashL10n.string("Target"), selection: $target) {
             ForEach(IPAccessRuleFormTarget.allCases, id: \.self) { option in
               Text(DashL10n.ui(option.title)).tag(option)

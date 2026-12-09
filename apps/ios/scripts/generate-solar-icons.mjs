@@ -126,6 +126,7 @@ const OUTLINE_ICONS = {
 }
 
 const OUTLINE_STROKE_WIDTHS = {
+	SolarAltArrowLeftOutline: '2.5',
 	SolarAltArrowRightOutline: '2.5',
 	// Match the row chevron's heavier stroke so the external mark sits at the
 	// same visual weight as the in-app disclosure arrow it replaces.

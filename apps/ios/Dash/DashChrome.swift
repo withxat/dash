@@ -21,11 +21,11 @@ import UIKit
   }
 #endif
 
-// MARK: - Paired tray action presentation
+// MARK: - Shared-source tray presentation
 
-/// The one source transition Dash supports: the same primary action persists
-/// from the presenting screen into the tray. A launcher tile is not a shared
-/// action and must use the standard bottom reveal.
+/// The paired-action source transition: the same primary action persists from
+/// the presenting screen into the tray. A row or chip that only grows a card
+/// uses `dashTraySource` instead; it has no action proxy.
 struct DashTraySharedAction: Equatable, Sendable {
   let id: String
   let title: String
@@ -41,17 +41,29 @@ struct DashTraySharedAction: Equatable, Sendable {
 final class DashTraySourceRegistry {
   static let shared = DashTraySourceRegistry()
 
-  /// The source currently represented by the host-owned action proxy.
+  /// The source currently represented by the host-owned reveal shell or action proxy.
   private(set) var occupiedID: AnyHashable?
   @ObservationIgnored private var claimedID: AnyHashable?
   @ObservationIgnored private var frames: [AnyHashable: CGRect] = [:]
+  @ObservationIgnored private var cornerRadii: [AnyHashable: CGFloat] = [:]
 
   func record(_ frame: CGRect, for id: AnyHashable) {
     frames[id] = frame
   }
 
+  /// The source's own corner radius, so the growing shell starts from the
+  /// shape it replaces. Unset sources start as a capsule (half their height).
+  func setCornerRadius(_ radius: CGFloat?, for id: AnyHashable) {
+    cornerRadii[id] = radius
+  }
+
+  func cornerRadius(for id: AnyHashable) -> CGFloat? {
+    cornerRadii[id]
+  }
+
   func removeFrame(for id: AnyHashable) {
     frames.removeValue(forKey: id)
+    cornerRadii.removeValue(forKey: id)
   }
 
   /// The frame a tray may anchor to, or nil — off-screen, collapsed, or
@@ -96,6 +108,7 @@ final class DashTraySourceRegistry {
 
 private struct DashTraySourceModifier: ViewModifier {
   let id: AnyHashable
+  var cornerRadius: CGFloat? = nil
   @Bindable private var registry = DashTraySourceRegistry.shared
 
   func body(content: Content) -> some View {
@@ -103,6 +116,7 @@ private struct DashTraySourceModifier: ViewModifier {
     content
       .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
         registry.record(frame, for: id)
+        registry.setCornerRadius(cornerRadius, for: id)
       }
       .onDisappear { registry.removeFrame(for: id) }
       // Instant, not faded: while occupied the tray card occupies (or is
@@ -138,7 +152,9 @@ private final class DashTraySharedActionCoordinator {
 }
 
 private struct DashTraySharedGeometrySnapshot: Equatable {
-  let action: DashTraySharedAction
+  let sourceID: String
+  /// The paired action's seat inside the card. A grow source has no action
+  /// to seat, so it carries the card rect here.
   let destination: CGRect
   let card: CGRect
 }
@@ -219,6 +235,21 @@ extension View {
     modifier(DashTraySourceModifier(id: action.id))
   }
 
+  /// Marks the row, chip, or tile a tray grows out of. Pair it with the same
+  /// id on `dashTray(sourceID:)` / `dashTray(item:source:)`: the tray's surface
+  /// expands from this view's rect into the card while the card's own content
+  /// stages in behind it, this view is hidden for as long as its tray is up (a
+  /// component never appears twice), and the root header ✕ retraces the
+  /// surface back into it (a pushed ‹ pops its step first). Drag, scrim, and
+  /// programmatic dismissals keep the downward exit.
+  /// `cornerRadius` is this view's own radius; nil means a capsule.
+  ///
+  /// The id must be unique among mounted sources. An off-screen, unregistered,
+  /// or oversized source, and Reduce Motion, fall back to the standard reveal.
+  func dashTraySource(id: String, cornerRadius: CGFloat? = nil) -> some View {
+    modifier(DashTraySourceModifier(id: id, cornerRadius: cornerRadius))
+  }
+
   /// Marks the matching endpoint inside the tray. Without this endpoint the
   /// host releases the source and falls back to the standard bottom reveal.
   func dashTraySharedDestination(_ action: DashTraySharedAction) -> some View {
@@ -238,19 +269,22 @@ extension View {
   /// with them off, scrim tap and header drag still dismiss.
   /// `sharedAction` opts into the paired-action reveal. The same descriptor
   /// must mark one source and one destination; otherwise the tray uses the
-  /// standard bottom reveal.
+  /// standard bottom reveal. `sourceID` opts into the grow reveal instead: the
+  /// tray grows out of the view marked with `dashTraySource(id:)`.
   func dashTray<Content: View>(
     isPresented: Binding<Bool>,
     title: String,
     showsMenuButtons: Bool = true,
     tone: FeatureVisualTone? = nil,
     sharedAction: DashTraySharedAction? = nil,
+    sourceID: String? = nil,
     @ViewBuilder content: @escaping () -> Content
   ) -> some View {
     modifier(
       DashTrayModifier<EmptyView, Content, EmptyView>(
         isPresented: isPresented, title: title,
-        showsMenuButtons: showsMenuButtons, tone: tone, sharedAction: sharedAction, hero: nil,
+        showsMenuButtons: showsMenuButtons, tone: tone, sharedAction: sharedAction,
+        sourceID: sourceID, hero: nil,
         trayContent: content, footer: { EmptyView() }, hasFooter: false))
   }
 
@@ -300,12 +334,14 @@ extension View {
     showsMenuButtons: Bool = true,
     tone: FeatureVisualTone? = nil,
     sharedAction: DashTraySharedAction? = nil,
+    source: ((Item) -> String?)? = nil,
     @ViewBuilder content: @escaping (Item) -> Content
   ) -> some View {
     modifier(
       DashTrayItemModifier<Item, EmptyView, Content>(
         item: item, title: title,
-        showsMenuButtons: showsMenuButtons, tone: tone, sharedAction: sharedAction, hero: nil,
+        showsMenuButtons: showsMenuButtons, tone: tone, sharedAction: sharedAction,
+        sourceID: source, hero: nil,
         trayContent: content)
     )
   }
@@ -392,7 +428,7 @@ extension View {
   /// Publishes the tray's description — the sentence that says what this tray
   /// does — so the chrome seats it under the title instead of the content
   /// stacking it above the first control or stranding it under the last one.
-  /// A tray that has one loses the header separator (see `DashSheetHeader`).
+  /// It sits 12pt under the title at 17 regular (see `DashSheetHeader`).
   ///
   /// It lives with the content, not at the `dashTray` call site, because most
   /// tray bodies are reusable views presented from several screens and because
@@ -445,8 +481,8 @@ extension View {
 
 /// Back navigation for a stack-driven multi-step tray: published by
 /// `DashTrayFlow`'s `root:path:` form whenever the path is non-empty, consumed
-/// by the tray header, whose ✕ circle then pops one step instead of dismissing
-/// (same glyph, different job). Equality is depth-only, matching
+/// by the tray header, whose circle then pops one step instead of dismissing
+/// (the glyph changes from ✕ to ‹). Equality is depth-only, matching
 /// `DashSheetHeaderAction`'s id-only pattern: the pop closure is semantically
 /// identical at any given depth, so preference plumbing never churns on
 /// closure identity.
@@ -586,18 +622,20 @@ private struct DashSheetMenuButtons: View {
   }
 }
 
-/// The tray's one dismissal circle. Its glyph is always ✕ — deliberately, at
-/// every depth: a tray is one modal surface, and the mark in that corner is
-/// the mark that takes you out of the step you are in. Swapping it for a ←
-/// made the corner a control the eye has to re-read on every push, so only the
-/// button's *job* changes with depth — a stack flow's back action pops one
-/// step instead of dismissing, and the accessibility label and identifier are
-/// what report that (`dash.tray.back` / `dash.tray.close`). Do not reintroduce
-/// a glyph morph here. Drag and scrim are unaffected: they always dismiss the
-/// whole tray.
+/// The tray's one dismissal circle. Its glyph states the job it has there: ✕
+/// on a root step,
+/// where it leaves the tray, and ‹ on a pushed step of a stack flow, where it
+/// pops one step. The glyph used to stay ✕ at every depth (2026-08) so the
+/// corner never had to be re-read; that left a ✕ which did not close, and a
+/// pushed edit step with no visible way back to the facts it came from. The
+/// two marks cross-fade in the one circle — the circle itself never moves,
+/// resizes, or re-tints. The accessibility label and identifier report the
+/// same split (`dash.tray.back` / `dash.tray.close`). Drag and scrim are
+/// unaffected: they always dismiss the whole tray.
 private struct DashTrayDismissButton: View {
   let backAction: DashTrayBackAction?
   let dismiss: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var isBack: Bool { backAction != nil }
 
@@ -609,10 +647,22 @@ private struct DashTrayDismissButton: View {
         dismiss()
       }
     } label: {
-      SolarIcon(asset: SolarAsset.close, size: 22, color: DashTheme.Sheet.closeIcon)
-        .frame(width: 32, height: 32)
-        .background(DashTheme.recessed, in: Circle())
-        .dashCompactHitTarget()
+      ZStack {
+        SolarIcon(asset: SolarAsset.close, size: 22, color: DashTheme.Sheet.closeIcon)
+          .opacity(isBack ? 0 : 1)
+          .scaleEffect(isBack && !reduceMotion ? 0.6 : 1)
+        SolarIcon(asset: SolarAsset.chevronLeft, size: 24, color: DashTheme.Sheet.closeIcon)
+          // Match the navigation circle's optical seat: the open side of a
+          // chevron carries more ink, so nudge it toward its tip.
+          .offset(x: DashChevronOpticalRules.offsetX(for: SolarAsset.chevronLeft))
+          .opacity(isBack ? 1 : 0)
+          .scaleEffect(isBack || reduceMotion ? 1 : 0.6)
+      }
+      .frame(width: 32, height: 32)
+      .background(DashTheme.recessed, in: Circle())
+      .dashCompactHitTarget()
+      .animation(
+        reduceMotion ? DashTheme.Motion.reduced : DashTheme.Motion.iconSwap, value: isBack)
     }
     .buttonStyle(DashPressButtonStyle())
     .accessibilityLabel(isBack ? DashL10n.string("Back") : DashL10n.string("Close"))
@@ -622,12 +672,12 @@ private struct DashTrayDismissButton: View {
 
 /// Shared header (title + menu buttons) for the compact tray.
 ///
-/// Two variants, one rule: a bare title is closed by the hairline separator,
-/// and a title with a description under it is not. The description is the
-/// tray's own explanation of what it does, and it reads as one block with the
-/// title — a line drawn between them would cut that block in half, and a line
-/// drawn under both would fence off a header taller than the body it
-/// introduces. So the description *is* the separator. Never render both.
+/// One column, one edge (`DashTheme.Sheet.content`), and no rule under it:
+/// the title is 22 semibold, an optional description sits 12pt under it at 17
+/// regular, and the body starts 20pt below whichever came last. A hairline
+/// used to close a bare title; it fenced a two-line header off from a body
+/// that is the same thought, and with it gone the spacing alone has to carry
+/// the grouping — which is why these gaps are tokens and not per-tray padding.
 ///
 /// Content publishes it with `dashTrayDescription`; anything that arrives that
 /// way stops being body copy, which is the point — this used to be a paragraph
@@ -645,15 +695,11 @@ private struct DashSheetHeader: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AccessibilityFocusState private var titleFocused: Bool
 
-  /// Air between the title and its description — tight enough that the two
-  /// read as one block, which is what lets the separator go.
-  private static let descriptionGap: CGFloat = 6
-
   private var displayedTitle: String { DashL10n.ui(title) }
 
   /// Empty is absent, not a blank line: a conditional caller that computes its
-  /// way to `""` must still get the separator, never a hairline-less header
-  /// with nothing under the title.
+  /// way to `""` gets the bare-title spacing, never a gap reserved for a
+  /// description that is not there.
   private var displayedDescription: String? {
     guard let description, !description.isEmpty else { return nil }
     return DashL10n.ui(description)
@@ -688,11 +734,11 @@ private struct DashSheetHeader: View {
       .padding(.leading, DashTheme.Sheet.headerHorizontal)
       // The close circle is 32pt inside a centered 44pt hit target. Let the
       // invisible 6pt trailing half extend into the inset so the visible face
-      // animates from 28pt on a root step to 32pt on a detail step.
+      // sits on the same edge as the body, at every step.
       .padding(
         .trailing,
         showsMenuButtons
-          ? (stepRole.isDetail ? 32 : DashTheme.Sheet.headerHorizontal) - 6
+          ? DashTheme.Sheet.headerHorizontal - 6
           : DashTheme.Sheet.headerHorizontal
       )
       .padding(
@@ -701,7 +747,8 @@ private struct DashSheetHeader: View {
       )
       .padding(
         .bottom,
-        displayedDescription == nil ? DashTheme.Sheet.headerBottom : Self.descriptionGap
+        displayedDescription == nil
+          ? DashTheme.Sheet.headerBottom : DashTheme.Sheet.descriptionTop
       )
       .animation(
         reduceMotion ? nil : DashTrayMotion.resize,
@@ -715,7 +762,9 @@ private struct DashSheetHeader: View {
         // identity on every edit would hard-cut a height change; keeping one
         // Text lets the crossfade and the reflow run as one animation.
         Text(displayedDescription)
-          .dashTextStyle(.supporting)
+          .dashTextStyle(.trayDescription)
+          // 17pt on a 26pt line.
+          .lineSpacing(5)
           .foregroundStyle(DashTheme.subtle)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -725,13 +774,7 @@ private struct DashSheetHeader: View {
             value: displayedDescription
           )
           .padding(.horizontal, DashTheme.Sheet.content)
-          // Leaves the same gap to the body the separator did.
           .padding(.bottom, DashTheme.Sheet.descriptionBottom)
-      } else {
-        Rectangle()
-          .fill(DashTheme.separator)
-          .frame(height: 1)
-          .padding(.horizontal, DashTheme.Sheet.content)
       }
     }
     .onAppear {
@@ -780,10 +823,7 @@ private struct DashSheetHeroHeader<Hero: View>: View {
             .top,
             stepRole.isDetail ? DashTheme.Sheet.detailHeaderTop : DashTheme.Sheet.headerTop
           )
-          .padding(
-            .trailing,
-            (stepRole.isDetail ? 32 : DashTheme.Sheet.headerHorizontal) - 6
-          )
+          .padding(.trailing, DashTheme.Sheet.headerHorizontal - 6)
           .animation(
             reduceMotion ? nil : DashTrayMotion.resize,
             value: stepRole
@@ -817,7 +857,12 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
   /// Paired action plus its frozen presenting frame. Nil keeps the standard
   /// bottom reveal; the destination must still report the matching identity.
   var sharedAction: DashTraySharedAction? = nil
+  /// A `dashTraySource` view this tray grows out of. Same shell, mask, and
+  /// staged content as the paired action, minus the action proxy: there is no
+  /// destination inside the card, only the card itself.
+  var growSourceID: String? = nil
   var sourceFrame: CGRect? = nil
+  var sourceCornerRadius: CGFloat? = nil
   /// Full-bleed view replacing the title header; nil keeps the standard header.
   var hero: (() -> Hero)?
   /// Removes the cover once the exit animation has finished.
@@ -918,19 +963,38 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
   /// Initial Reduce Motion never resolves a shared action. A mid-presentation
   /// toggle releases this path only at the card's identity pose.
   private var sharedRevealActive: Bool {
-    sharedAction != nil && sourceFrame != nil && !sharedRevealReleased
+    revealSourceID != nil && sourceFrame != nil && !sharedRevealReleased
+  }
+
+  /// The registry id of whichever source this tray was presented from: the
+  /// paired action's, or the grow source's.
+  private var revealSourceID: String? { sharedAction?.id ?? growSourceID }
+
+  /// Whether the separate shell layer — and the mask that clips content to it
+  /// — is what draws the card's surface. A grown tray hands the surface back
+  /// to the card for as long as it rests: its steps resize the card, and a
+  /// shell positioned from an observed frame would trail that resize by a
+  /// frame and clip the content it is supposed to sit behind. Both hand-offs
+  /// happen at settled progress 1, where the two surfaces are the same rect.
+  private var shellOwnsSurface: Bool {
+    guard sharedRevealActive else { return false }
+    return !(growSourceID != nil && presentationSettled && !isClosing)
   }
 
   private var sharedGeometrySnapshot: DashTraySharedGeometrySnapshot? {
-    guard sharedRevealActive,
-      let sharedAction,
-      sharedActionCoordinator.destinationAction == sharedAction,
-      let destination = sharedActionCoordinator.destinationFrame,
-      destination.width > 1, destination.height > 1,
-      liveCardFrame.width > 1, liveCardFrame.height > 1
+    guard sharedRevealActive, liveCardFrame.width > 1, liveCardFrame.height > 1
     else { return nil }
+    if let sharedAction {
+      guard sharedActionCoordinator.destinationAction == sharedAction,
+        let destination = sharedActionCoordinator.destinationFrame,
+        destination.width > 1, destination.height > 1
+      else { return nil }
+      return DashTraySharedGeometrySnapshot(
+        sourceID: sharedAction.id, destination: destination, card: liveCardFrame)
+    }
+    guard let growSourceID else { return nil }
     return DashTraySharedGeometrySnapshot(
-      action: sharedAction, destination: destination, card: liveCardFrame)
+      sourceID: growSourceID, destination: liveCardFrame, card: liveCardFrame)
   }
 
   private var presentedCardFrame: CGRect {
@@ -971,12 +1035,13 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
       // via `dashTrayBottomSafeInset` — see `DashTrayBottomLiftRules`.
       GeometryReader { proxy in
         ZStack {
-          if sharedRevealActive, let sharedAction, let sourceFrame {
+          if shellOwnsSurface, let sourceFrame {
             DashTraySharedReveal(
               layer: .shell,
               action: sharedAction,
               progress: progress,
               source: closeSourceFrame ?? sourceFrame,
+              sourceCornerRadius: sourceCornerRadius,
               destination: presentedDestinationFrame,
               card: presentedCardFrame,
               containerOrigin: proxy.frame(in: .global).origin,
@@ -991,7 +1056,7 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
               bottomLift: bottomLift,
               toastCeiling: toastCeiling),
             hasFooter: hasFooter,
-            drawsSurface: !sharedRevealActive,
+            drawsSurface: !shellOwnsSurface,
             sharedRevealProgress: sharedRevealActive ? progress : nil
           ) {
             // Drag-to-dismiss lives on the header (or hero) only, so the
@@ -1014,7 +1079,7 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
             // moves presentation only (the model rests at its seat), and the
             // SwiftUI fallback rides an offset whose per-frame writes would
             // invalidate this body for a value nothing consumes.
-            guard sharedAction != nil else { return }
+            guard revealSourceID != nil else { return }
             liveCardFrame = frame
           }
           // Rise only the card — never the GeometryReader host. Transforming
@@ -1061,10 +1126,11 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
             }
           #endif
           .mask {
-            if sharedRevealActive, let sourceFrame {
+            if shellOwnsSurface, let sourceFrame {
               DashTraySharedContentMask(
                 progress: progress,
                 source: closeSourceFrame ?? sourceFrame,
+                sourceCornerRadius: sourceCornerRadius,
                 card: presentedCardFrame,
                 containerOrigin: proxy.frame(in: .global).origin
               )
@@ -1093,8 +1159,11 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
           sharedProxyOwnsAction ? sharedAction?.id : nil
         )
       }
-      .ignoresSafeArea(.container, edges: .bottom)
-      .ignoresSafeArea(.keyboard)
+      // One modifier for both regions. Chained as two, the reader reaches the
+      // screen edge only while the keyboard is down: with it up, ignoring the
+      // keyboard alone stops at the home-indicator line, so `keyboardCovered`
+      // (measured from the window bottom) lifted the card a safe inset too far.
+      .ignoresSafeArea([.container, .keyboard], edges: .bottom)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(DashTrayRevealProbe(driver: revealDriver))
@@ -1261,14 +1330,16 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
     guard !presentationStarted, !isClosing else { return }
 
     if sharedRevealActive {
-      guard let sharedAction, openingDestinationFrame != nil, openingCardFrame != nil else {
+      guard let revealSourceID, openingDestinationFrame != nil, openingCardFrame != nil else {
         return
       }
       var activated = false
       var transaction = Transaction()
       transaction.disablesAnimations = true
       withTransaction(transaction) {
-        activated = DashTraySourceRegistry.shared.activate(sharedAction.id)
+        activated = DashTraySourceRegistry.shared.activate(revealSourceID)
+        // For a grow source this means "the host owns the source's pixels":
+        // there is no action proxy, but the shell mounts on the same flag.
         if activated { sharedProxyOwnsAction = true }
       }
       guard activated else {
@@ -1341,8 +1412,8 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
   }
 
   private func releaseSharedSource() {
-    guard let sharedAction else { return }
-    DashTraySourceRegistry.shared.release(sharedAction.id)
+    guard let revealSourceID else { return }
+    DashTraySourceRegistry.shared.release(revealSourceID)
   }
 
   /// A hero replaces the title row outright, so it has nowhere to seat a
@@ -1416,9 +1487,10 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
     return max(120, containerHeight - bottomLift - topGap)
   }
 
-  /// Only ✕ retraces a settled paired action. Drag, scrim, and programmatic
-  /// dismissal keep the established downward exit. An interrupted paired
-  /// entrance reverses continuously from its current shell/action pose.
+  /// Only the header close/back control retraces a settled source. Drag,
+  /// scrim, and programmatic dismissal keep the established downward exit. An
+  /// interrupted shared-source entrance reverses continuously from its current
+  /// shell/action pose.
   private func close(reason: DashTrayCloseReason = .programmatic) {
     guard !isClosing else { return }
     isClosing = true
@@ -1437,13 +1509,29 @@ private struct DashCustomSheet<Hero: View, Content: View, Footer: View>: View {
           closeDestinationFrame = destination
           closeCardFrame = liveCardFrame
           sharedProxyOwnsAction = true
+        } else if sharedAction == nil, let growSourceID,
+          let fresh = DashTraySourceRegistry.shared.presentationFrame(
+            for: growSourceID, in: dashTrayWindowBounds()),
+          liveCardFrame.width > 1, liveCardFrame.height > 1
+        {
+          // The row may have scrolled or reflowed while the tray was up; the
+          // surface returns to where the source is now.
+          closeSourceFrame = fresh
+          closeDestinationFrame = liveCardFrame
+          closeCardFrame = liveCardFrame
+          sharedProxyOwnsAction = true
         } else {
           sharedRevealReleased = true
           sharedProxyOwnsAction = false
+          if growSourceID != nil { releaseSharedSource() }
         }
       } else {
         sharedRevealReleased = true
         sharedProxyOwnsAction = false
+        // A grow source comes back as the card leaves downward, so the page
+        // under the fading scrim is already whole. The paired action keeps its
+        // established hand-back at cover removal.
+        if growSourceID != nil { releaseSharedSource() }
       }
     }
     let flies = beginSuccessFlightIfEligible(reason: reason)
@@ -2065,18 +2153,20 @@ enum DashTraySharedRevealMath {
     )
   }
 
+  /// `sourceRadius` is the source's own corner radius; nil is a capsule.
   static func cornerRadius(
-    source: CGRect, destination: CGFloat, progress: CGFloat
+    source: CGRect, sourceRadius: CGFloat? = nil, destination: CGFloat, progress: CGFloat
   ) -> CGFloat {
-    let start = source.height / 2
+    let start = sourceRadius ?? source.height / 2
     let t = min(1, max(0, progress))
     return start + (destination - start) * t
   }
 }
 
-/// Family-style paired reveal: the surface expands around a native-size action
-/// proxy while the laid-out card content appears in staged sections behind it.
-/// This sibling layer never transforms `DashSheetCard` itself.
+/// Family-style shared-source reveal: the surface expands from a source rect,
+/// optionally around a native-size action proxy, while the laid-out card
+/// content appears in staged sections behind it. This sibling layer never
+/// transforms `DashSheetCard` itself.
 private enum DashTraySharedRevealLayer {
   case shell
   case action
@@ -2084,9 +2174,11 @@ private enum DashTraySharedRevealLayer {
 
 private struct DashTraySharedReveal: View, Animatable {
   let layer: DashTraySharedRevealLayer
-  let action: DashTraySharedAction
+  /// Nil for a grow source: the shell expands and no action flies.
+  let action: DashTraySharedAction?
   var progress: CGFloat
   var source: CGRect
+  var sourceCornerRadius: CGFloat? = nil
   var destination: CGRect
   var card: CGRect
   var containerOrigin: CGPoint
@@ -2105,7 +2197,8 @@ private struct DashTraySharedReveal: View, Animatable {
     let proxy = local(
       DashTraySharedRevealMath.rect(from: source, to: destination, progress: actionProgress))
     let corner = DashTraySharedRevealMath.cornerRadius(
-      source: source, destination: DashDisplayChrome.floatingRadius, progress: shellProgress)
+      source: source, sourceRadius: sourceCornerRadius,
+      destination: DashDisplayChrome.floatingRadius, progress: shellProgress)
 
     ZStack(alignment: .topLeading) {
       Group {
@@ -2121,7 +2214,7 @@ private struct DashTraySharedReveal: View, Animatable {
               .opacity(proxyOwnsAction || progress > 0 ? 1 : 0)
           }
         case .action:
-          if proxy.width > 0, proxy.height > 0 {
+          if let action, proxy.width > 0, proxy.height > 0 {
             DashActionButton(title: action.title, icon: action.icon, action: {})
               .frame(width: proxy.width, height: proxy.height)
               .position(x: proxy.midX, y: proxy.midY)
@@ -2146,6 +2239,7 @@ private struct DashTraySharedReveal: View, Animatable {
 private struct DashTraySharedContentMask: View, Animatable {
   var progress: CGFloat
   var source: CGRect
+  var sourceCornerRadius: CGFloat? = nil
   var card: CGRect
   var containerOrigin: CGPoint
 
@@ -2160,7 +2254,8 @@ private struct DashTraySharedContentMask: View, Animatable {
       from: source, to: card, progress: shellProgress)
     let rect = global.offsetBy(dx: -containerOrigin.x, dy: -containerOrigin.y)
     let corner = DashTraySharedRevealMath.cornerRadius(
-      source: source, destination: DashDisplayChrome.floatingRadius, progress: shellProgress)
+      source: source, sourceRadius: sourceCornerRadius,
+      destination: DashDisplayChrome.floatingRadius, progress: shellProgress)
 
     ZStack(alignment: .topLeading) {
       RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -2417,17 +2512,35 @@ private func dashPresentWithoutAnimation(_ apply: () -> Void) {
   }
 }
 
-/// Resolves and reserves a paired source at present time. Reduce Motion never
-/// takes the spatial path; the standard fade is already the correct answer.
+/// Resolves and reserves a paired action or grow source at present time.
+/// Reduce Motion never takes the spatial path; the standard fade is already
+/// the correct answer.
 struct DashTraySharedActionClaim {
-  let action: DashTraySharedAction
+  /// Nil for a grow source (`dashTraySource`), which has no action to carry.
+  let action: DashTraySharedAction?
+  let sourceID: String
   let frame: CGRect
+  let cornerRadius: CGFloat?
+
+  init(action: DashTraySharedAction, frame: CGRect) {
+    self.action = action
+    self.sourceID = action.id
+    self.frame = frame
+    self.cornerRadius = nil
+  }
+
+  init(sourceID: String, frame: CGRect, cornerRadius: CGFloat?) {
+    self.action = nil
+    self.sourceID = sourceID
+    self.frame = frame
+    self.cornerRadius = cornerRadius
+  }
 }
 
 /// Owns a registry claim for exactly as long as its presenter modifier lives.
 /// A session/auth transition can tear that subtree down while its binding is
 /// still true, so relying only on the binding's `false` edge would leave the
-/// singleton registry occupied and the matching Home tile hidden forever.
+/// singleton registry occupied and the matching source hidden forever.
 @MainActor
 final class DashTraySharedActionLease {
   private let registry: DashTraySourceRegistry
@@ -2438,9 +2551,9 @@ final class DashTraySharedActionLease {
   }
 
   func adopt(_ claim: DashTraySharedActionClaim?) {
-    guard sourceID != claim?.action.id else { return }
+    guard sourceID != claim?.sourceID else { return }
     release()
-    sourceID = claim?.action.id
+    sourceID = claim?.sourceID
   }
 
   func release() {
@@ -2455,15 +2568,17 @@ final class DashTraySharedActionLease {
 }
 
 @MainActor private func dashTrayResolveSharedAction(
-  _ action: DashTraySharedAction?, reduceMotion: Bool
+  _ action: DashTraySharedAction?, sourceID: String? = nil, reduceMotion: Bool
 ) -> DashTraySharedActionClaim? {
-  guard let action, !reduceMotion else { return nil }
+  guard !reduceMotion, let id = action?.id ?? sourceID else { return nil }
+  let registry = DashTraySourceRegistry.shared
   guard
-    let frame = DashTraySourceRegistry.shared.presentationFrame(
-      for: action.id, in: dashTrayWindowBounds()),
-    DashTraySourceRegistry.shared.claim(action.id)
+    let frame = registry.presentationFrame(for: id, in: dashTrayWindowBounds()),
+    registry.claim(id)
   else { return nil }
-  return DashTraySharedActionClaim(action: action, frame: frame)
+  if let action { return DashTraySharedActionClaim(action: action, frame: frame) }
+  return DashTraySharedActionClaim(
+    sourceID: id, frame: frame, cornerRadius: registry.cornerRadius(for: id))
 }
 
 /// Carries the trigger geometry and presented value through one state write.
@@ -2477,7 +2592,11 @@ private struct DashTrayCoverPresentation<Value>: Identifiable {
   /// Where a toast already on screen ends, frozen with `safeBottom`.
   let toastCeiling: CGFloat?
   let sharedAction: DashTraySharedAction?
+  /// Set instead of `sharedAction` when the tray grows out of a
+  /// `dashTraySource` view.
+  let growSourceID: String?
   let sourceFrame: CGRect?
+  let sourceCornerRadius: CGFloat?
 }
 
 private struct DashTrayModifier<Hero: View, TrayContent: View, Footer: View>: ViewModifier {
@@ -2486,6 +2605,7 @@ private struct DashTrayModifier<Hero: View, TrayContent: View, Footer: View>: Vi
   var showsMenuButtons = true
   var tone: FeatureVisualTone? = nil
   var sharedAction: DashTraySharedAction? = nil
+  var sourceID: String? = nil
   var hero: (() -> Hero)?
   @ViewBuilder var trayContent: () -> TrayContent
   @ViewBuilder var footer: () -> Footer
@@ -2523,13 +2643,16 @@ private struct DashTrayModifier<Hero: View, TrayContent: View, Footer: View>: Vi
           reporterID: presentationReporterID,
           entryID: navigationEntryID)
         if present {
-          let claim = dashTrayResolveSharedAction(sharedAction, reduceMotion: reduceMotion)
+          let claim = dashTrayResolveSharedAction(
+            sharedAction, sourceID: sourceID, reduceMotion: reduceMotion)
           sharedActionLease.adopt(claim)
           let presentation = DashTrayCoverPresentation(
             value: true, safeBottom: dashTrayBottomSafeInset(),
             toastCeiling: DashTrayToastClearanceRules.ceiling(
               toastCardFrame: toastLayerState?.cardFrame),
-            sharedAction: claim?.action, sourceFrame: claim?.frame)
+            sharedAction: claim?.action,
+            growSourceID: claim?.action == nil ? claim?.sourceID : nil,
+            sourceFrame: claim?.frame, sourceCornerRadius: claim?.cornerRadius)
           dashPresentWithoutAnimation { coverPresentation = presentation }
         } else {
           sharedActionLease.release()
@@ -2563,7 +2686,10 @@ private struct DashTrayModifier<Hero: View, TrayContent: View, Footer: View>: Vi
               title: title, showsMenuButtons: showsMenuButtons, tone: tone,
               safeBottom: presentation.safeBottom,
               toastCeiling: presentation.toastCeiling,
-              sharedAction: presentation.sharedAction, sourceFrame: presentation.sourceFrame,
+              sharedAction: presentation.sharedAction,
+              growSourceID: presentation.growSourceID,
+              sourceFrame: presentation.sourceFrame,
+              sourceCornerRadius: presentation.sourceCornerRadius,
               hero: hero,
               onDismiss: { completion in
                 dismissCompletion = completion
@@ -2587,6 +2713,7 @@ private struct DashTrayItemModifier<Item: Identifiable & Equatable, Hero: View, 
   var showsMenuButtons = true
   var tone: FeatureVisualTone? = nil
   var sharedAction: DashTraySharedAction? = nil
+  var sourceID: ((Item) -> String?)? = nil
   var hero: ((Item) -> Hero)?
   @ViewBuilder var trayContent: (Item) -> TrayContent
   @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -2623,13 +2750,16 @@ private struct DashTrayItemModifier<Item: Identifiable & Equatable, Hero: View, 
           reporterID: presentationReporterID,
           entryID: navigationEntryID)
         if let newItem {
-          let claim = dashTrayResolveSharedAction(sharedAction, reduceMotion: reduceMotion)
+          let claim = dashTrayResolveSharedAction(
+            sharedAction, sourceID: sourceID?(newItem), reduceMotion: reduceMotion)
           sharedActionLease.adopt(claim)
           let presentation = DashTrayCoverPresentation(
             value: newItem, safeBottom: dashTrayBottomSafeInset(),
             toastCeiling: DashTrayToastClearanceRules.ceiling(
               toastCardFrame: toastLayerState?.cardFrame),
-            sharedAction: claim?.action, sourceFrame: claim?.frame)
+            sharedAction: claim?.action,
+            growSourceID: claim?.action == nil ? claim?.sourceID : nil,
+            sourceFrame: claim?.frame, sourceCornerRadius: claim?.cornerRadius)
           dashPresentWithoutAnimation { coverPresentation = presentation }
         } else {
           sharedActionLease.release()
@@ -2661,7 +2791,10 @@ private struct DashTrayItemModifier<Item: Identifiable & Equatable, Hero: View, 
               title: title(presentation.value), showsMenuButtons: showsMenuButtons, tone: tone,
               safeBottom: presentation.safeBottom,
               toastCeiling: presentation.toastCeiling,
-              sharedAction: presentation.sharedAction, sourceFrame: presentation.sourceFrame,
+              sharedAction: presentation.sharedAction,
+              growSourceID: presentation.growSourceID,
+              sourceFrame: presentation.sourceFrame,
+              sourceCornerRadius: presentation.sourceCornerRadius,
               hero: hero.map { hero in { hero(presentation.value) } },
               onDismiss: { completion in
                 dismissCompletion = completion

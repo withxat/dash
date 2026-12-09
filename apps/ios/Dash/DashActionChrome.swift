@@ -315,7 +315,13 @@ private struct DashPillButtonTitleSeat: View {
 
 struct DashSecondaryPillButton: View {
   let title: String
+  /// `.destructive` is the soft danger pill: red ink on the danger tint, for a
+  /// reversible delete that shares a row with the tray's primary verb. An
+  /// irreversible confirm stays the solid red `DashActionButton`.
+  var role: ButtonRole? = nil
   var action: (() -> Void)?
+
+  private var isDestructive: Bool { role == .destructive }
 
   var body: some View {
     Group {
@@ -330,13 +336,15 @@ struct DashSecondaryPillButton: View {
 
   private var label: some View {
     Text(DashL10n.ui(title))
-      .dashTextStyle(.buttonBold)
-      .foregroundStyle(DashTheme.strong)
+      .dashTextStyle(.trayAction)
+      .foregroundStyle(isDestructive ? DashTheme.danger : DashTheme.strong)
       .lineLimit(1)
       .minimumScaleFactor(0.8)
       .frame(maxWidth: .infinity)
       .frame(height: DashTheme.Layout.actionPillHeight)
-      .background(DashTheme.recessed, in: DashTheme.pillShape)
+      .background(
+        isDestructive ? DashTheme.dangerTint : DashTheme.recessed, in: DashTheme.pillShape
+      )
       .dashShadow(.border, in: DashTheme.pillShape)
   }
 }
@@ -801,7 +809,7 @@ struct DashActionButton: View {
         // Status-y title swaps morph per character run instead of hard
         // cross-fading; static titles render identically to a plain `Text`.
         titleLabel
-          .dashTextStyle(.button)
+          .dashTextStyle(.trayAction)
           .foregroundStyle(labelForeground)
           // Half a row wide when a cancel shares it: a long confirm verb
           // tightens rather than wrapping inside the fixed pill height.
@@ -824,7 +832,7 @@ struct DashTrayPillButton: View {
   var body: some View {
     Button(action: action) {
       Text(DashL10n.ui(title))
-        .dashTextStyle(.buttonBold)
+        .dashTextStyle(.trayAction)
         .foregroundStyle(DashTheme.strong)
         .frame(maxWidth: .infinity)
         .frame(height: DashTheme.Layout.actionPillHeight)

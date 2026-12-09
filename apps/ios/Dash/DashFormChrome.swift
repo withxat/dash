@@ -117,7 +117,7 @@ struct DashConfirmMorph<Content: View, Accessory: View>: View {
       // Its root route is zero-height, but retaining it lets Delete animate in
       // and back out instead of mounting the flow after the route already won.
       actionContent
-        .padding(.top, hasActionBand ? 16 : 0)
+        .padding(.top, hasActionBand ? DashTheme.Sheet.actionBandGap : 0)
     }
     .frame(maxWidth: .infinity, alignment: .top)
     .dashTrayHeaderAction(
@@ -203,7 +203,8 @@ struct DashConfirmMorph<Content: View, Accessory: View>: View {
       if isConfirming, let message {
         VStack(spacing: 12) {
           Text(DashL10n.ui(message))
-            .dashTextStyle(.supporting)
+            .dashTextStyle(.trayDescription)
+            .lineSpacing(5)
             .foregroundStyle(DashTheme.subtle)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
@@ -289,17 +290,21 @@ struct DashFormField: View {
   @Binding var text: String
   var keyboard: UIKeyboardType = .default
   var contentType: UITextContentType? = nil
+  /// What the keyboard's Done key does after lowering the keyboard. A form
+  /// whose one field is its whole input passes its submit here, so Done
+  /// finishes the step instead of leaving the user to find the pill.
+  var onDone: (() -> Void)? = nil
   @FocusState private var isFocused: Bool
 
   private var displayedLabel: String { DashL10n.ui(label) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: DashTheme.Sheet.labelGap) {
       Text(displayedLabel)
-        .dashTextStyle(.footnoteSemibold)
+        .dashTextStyle(.trayLabel)
         .foregroundStyle(DashTheme.subtle)
       TextField(displayedLabel, text: $text)
-        .dashTextStyle(.bodyMedium)
+        .dashTextStyle(.trayValue)
         .foregroundStyle(DashTheme.text)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
@@ -307,11 +312,15 @@ struct DashFormField: View {
         .textContentType(contentType)
         .focused($isFocused)
         .submitLabel(.done)
-        .onSubmit { isFocused = false }
+        .onSubmit {
+          isFocused = false
+          onDone?()
+        }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .frame(minHeight: DashTheme.Sheet.rowHeight)
         .background(DashTheme.recessed)
-        .clipShape(RoundedRectangle(cornerRadius: DashTheme.Radius.medium, style: .continuous))
+        .clipShape(
+          RoundedRectangle(cornerRadius: DashTheme.Sheet.fieldRadius, style: .continuous))
     }
   }
 }
@@ -327,9 +336,9 @@ struct DashFormMenuField: View {
   private var displayedLabel: String { DashL10n.ui(label) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: DashTheme.Sheet.labelGap) {
       Text(displayedLabel)
-        .dashTextStyle(.footnoteSemibold)
+        .dashTextStyle(.trayLabel)
         .foregroundStyle(DashTheme.subtle)
       Menu {
         Picker(displayedLabel, selection: $selection) {
@@ -338,7 +347,7 @@ struct DashFormMenuField: View {
       } label: {
         HStack(spacing: 8) {
           Text(DashL10n.ui(selection))
-            .dashTextStyle(.bodyMedium)
+            .dashTextStyle(.trayValue)
             .foregroundStyle(DashTheme.text)
           Spacer(minLength: 0)
           SolarIcon(
@@ -348,10 +357,10 @@ struct DashFormMenuField: View {
           .rotationEffect(.degrees(90))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: DashTheme.Sheet.rowHeight, alignment: .leading)
         .background(DashTheme.recessed)
-        .clipShape(RoundedRectangle(cornerRadius: DashTheme.Radius.medium, style: .continuous))
+        .clipShape(
+          RoundedRectangle(cornerRadius: DashTheme.Sheet.fieldRadius, style: .continuous))
       }
     }
   }
