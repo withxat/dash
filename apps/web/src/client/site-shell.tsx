@@ -134,7 +134,7 @@ function SiteHeader() {
 							inline-flex items-center gap-1.5 font-medium text-dash-ink transition-opacity
 							hover:opacity-65
 						"
-						href="https://github.com/withxat/Dash"
+						href="https://github.com/withxat/dash"
 						rel="noopener noreferrer"
 						target="_blank"
 					>
@@ -245,7 +245,7 @@ function SiteFooter() {
 												inline-flex items-center gap-1 transition-colors
 												hover:text-dash-ink
 											"
-											href="https://github.com/withxat/Dash"
+											href="https://github.com/withxat/dash"
 											rel="noopener noreferrer"
 											target="_blank"
 										>

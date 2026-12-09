@@ -3,7 +3,7 @@
 > An open-source native SwiftUI client for managing Cloudflare accounts from iPhone, designed and built by Xat.
 
 - Website: https://dash.xat.sh/
-- Source code (MIT): https://github.com/withxat/Dash
+- Source code (MIT): https://github.com/withxat/dash
 - Privacy Policy: https://dash.xat.sh/privacy
 - Terms of Use: https://dash.xat.sh/terms
 - Author: Xat, Design Engineer (https://xat.sh · https://github.com/withxat · https://x.com/withxat · mailto:i@xat.sh)

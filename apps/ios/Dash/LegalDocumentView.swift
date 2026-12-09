@@ -262,7 +262,7 @@ struct LegalDocumentView: View {
 /// it sees nothing. Change a network path and change this page with it; the
 /// Privacy Policy stays the binding wording.
 struct DataPrivacyView: View {
-  static let sourceCode = URL(string: "https://github.com/withxat/Dash")!
+  static let sourceCode = URL(string: "https://github.com/withxat/dash")!
 
   var body: some View {
     ScrollView {

@@ -3,8 +3,8 @@ import { useLocale } from './i18n'
 import { Stagger, StaggerItem } from './motion-primitives'
 import { GitHubMarkIcon, SiteShell } from './site-shell'
 
-const PRIMARY_CTA_HREF = 'https://github.com/withxat/Dash'
-const RELAY_SOURCE_HREF = 'https://github.com/withxat/Dash/tree/main/apps/web/src/worker'
+const PRIMARY_CTA_HREF = 'https://github.com/withxat/dash'
+const RELAY_SOURCE_HREF = 'https://github.com/withxat/dash/tree/main/apps/web/src/worker'
 
 const SHOT_VERSION = '?v=1'
 const SHOT_WIDTH = 1206
