@@ -1370,15 +1370,15 @@ for (const token of ["floatingMaxWidth", "floatingDetentFraction"]) {
 }
 const trayMotionTokens = declarationBody(dashTheme, "enum Tray");
 if (
-  !/\bpresentStiffness: Double = 900(?:\s|$)/.test(trayMotionTokens ?? "") ||
-  !/\bpresentDamping: Double = 48(?:\s|$)/.test(trayMotionTokens ?? "") ||
+  !/\bpresentStiffness: Double = 440(?:\s|$)/.test(trayMotionTokens ?? "") ||
+  !/\bpresentDamping: Double = 38(?:\s|$)/.test(trayMotionTokens ?? "") ||
   trayMotionTokens?.includes("dismissResponse") ||
   trayMotionTokens?.includes("dismissDampingFraction") ||
   trayMotionTokens?.includes("dismissStiffness") ||
   trayMotionTokens?.includes("dismissDamping")
 ) {
   issues.push(
-    "Compact Tray may specialize only its stiffness 900 / damping 48 presentation spring; dismissal stays on Dash's established token.",
+    "Compact Tray may specialize only its stiffness 440 / damping 38 presentation spring; dismissal stays on Dash's established token.",
   );
 }
 const motionTokens = declarationBody(dashTheme, "enum Motion");
@@ -1391,7 +1391,7 @@ if (
   !motionTokens?.includes("initialVelocity: 0")
 ) {
   issues.push(
-    "Tray card presentation must use interpolatingSpring(stiffness: 900, damping: 48, initialVelocity: 0).",
+    "Tray card presentation must use interpolatingSpring(stiffness: 440, damping: 38, initialVelocity: 0).",
   );
 }
 if (

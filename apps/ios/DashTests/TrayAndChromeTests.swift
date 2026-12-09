@@ -32,18 +32,22 @@ import UIKit
 }
 
 @Test func compactTrayUsesSpringOnlyForPresentation() {
-  #expect(DashTheme.Motion.Tray.presentStiffness == 900)
-  #expect(DashTheme.Motion.Tray.presentDamping == 48)
+  #expect(DashTheme.Motion.Tray.presentStiffness == 440)
+  #expect(DashTheme.Motion.Tray.presentDamping == 38)
 }
 
 @Test func trayRevealDriverSharesOnePaceTableAcrossEngines() {
-  // The render-server present spring reads the 900 / 48 tokens directly; they
-  // were rounded from the response 0.21 / dampingFraction 0.8 settle, which
-  // the conversion must reproduce so the SwiftUI fallback and the CA flight
-  // remain one pace.
-  #expect(abs(DashTrayRevealSpringMath.stiffness(response: 0.21) - 895.2) < 1)
+  // The render-server present spring reads the 440 / 38 tokens directly; they
+  // encode a graceful response 0.30 / dampingFraction 0.90 catch (near
+  // critically damped, no visible overshoot — the earlier 900 / 48 / df 0.8
+  // popped ~6.5pt past its seat), the one pace the SwiftUI fallback and the CA
+  // flight both ride.
   #expect(
-    abs(DashTrayRevealSpringMath.damping(response: 0.21, dampingFraction: 0.8) - 47.87) < 0.1)
+    abs(2 * Double.pi / DashTheme.Motion.Tray.presentStiffness.squareRoot() - 0.30) < 0.01)
+  #expect(
+    abs(
+      DashTheme.Motion.Tray.presentDamping
+        / (2 * DashTheme.Motion.Tray.presentStiffness.squareRoot()) - 0.90) < 0.01)
 
   // The exit spring converts Dash's established dismiss token; the CA pair
   // must encode the exact damping fraction it was derived from.

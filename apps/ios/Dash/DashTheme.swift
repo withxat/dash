@@ -438,15 +438,19 @@ enum DashTheme {
 
     /// The compact Tray keeps Dash's established shell and exit. Only its card
     /// presentation uses this spring; Quick Look and Toast continue to use the
-    /// generic floating-surface entrance below. Stiffness / damping match the
-    /// prior response 0.21 / dampingFraction 0.8 settle — soft springs make the
-    /// full off-screen rise drag and thrash the material card every frame.
-    /// `DashTrayRevealDriver` commits these same numbers to the render server
-    /// as a `CASpringAnimation`; the SwiftUI `trayPresent` spring below is the
-    /// probe-fallback voice of the same pace.
+    /// generic floating-surface entrance below. response 0.30 / dampingFraction
+    /// 0.90: a graceful Family-style rise that is *caught* at its seat rather
+    /// than bounced into it. The earlier 900 / 48 (response 0.21 / df 0.8)
+    /// overshot the seat ~6.5pt and settled back — a visible pop on a bottom
+    /// sheet. It was kept stiff because the *old* SwiftUI-driven rise re-laid
+    /// the material card on the main thread every frame, so a softer spring
+    /// dragged and thrashed; now `DashTrayRevealDriver` runs the primary flight
+    /// as a render-server `CASpringAnimation` (main thread free), so a gentler,
+    /// near-critically-damped catch no longer thrashes, and the SwiftUI
+    /// `trayPresent` probe-fallback below stays acceptable at this pace.
     enum Tray {
-      static let presentStiffness: Double = 900
-      static let presentDamping: Double = 48
+      static let presentStiffness: Double = 440
+      static let presentDamping: Double = 38
     }
 
     static let trayPresent = Animation.interpolatingSpring(
