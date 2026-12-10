@@ -99,6 +99,10 @@ actor KeychainTokenStore: TokenStore {
 
   func getAccessToken() async throws -> String? { try read(Key.access) }
   func getRefreshToken() async throws -> String? { try read(Key.refresh) }
+  func getAccessTokenExpiration() async throws -> Date? {
+    guard let raw = try read(Key.expiry), let seconds = TimeInterval(raw) else { return nil }
+    return Date(timeIntervalSince1970: seconds)
+  }
   func getGrantedScopes() async throws -> Set<String>? {
     guard let value = try read(Key.scopes) else { return nil }
     return Set(value.split(separator: " ").map(String.init))
@@ -289,6 +293,10 @@ actor KeychainTokenStore: TokenStore {
       try write(
         String(Date().addingTimeInterval(TimeInterval(expiresIn)).timeIntervalSince1970),
         key: Key.expiry)
+    } else {
+      // An expiry describes one access token. Keeping the previous token's
+      // would make the client renew this one on every request once it passed.
+      try delete(Key.expiry)
     }
     // Treat the access token as the commit marker for the credential set.
     try write(tokens.accessToken, key: Key.access)

@@ -322,6 +322,9 @@ public actor CloudflareClient {
 
   static let maxAttempts = 2
   static let maxAutoRetryDelay: TimeInterval = 5
+  /// Renew this long before the stored expiry, so a request that leaves just
+  /// before it — or a device clock a little ahead — does not arrive lapsed.
+  static let accessTokenRenewalLeeway: TimeInterval = 60
 
   /// Auto-retry delay for a 429. A missing or unparseable header earns one
   /// cheap retry; a server-requested wait longer than `maxAutoRetryDelay`
@@ -351,6 +354,19 @@ public actor CloudflareClient {
   ) async throws -> (request: URLRequest, token: String?) {
     var request = URLRequest(url: url)
     request.httpMethod = method
+    // Cloudflare answers a lapsed OAuth access token with 403 "Invalid access
+    // token" (code 9109) on REST endpoints such as /user and /zones — the same
+    // status as a missing scope — so the 401 retry below never sees it, and a
+    // relaunch after the token lapsed stranded every screen on "no access".
+    // Renew from the stored expiry before sending instead of waiting for an
+    // answer that does not come. A refresh that clears the credential proves
+    // the session is over.
+    if let expiration = try await tokenStore.getAccessTokenExpiration(),
+      expiration.timeIntervalSinceNow <= Self.accessTokenRenewalLeeway,
+      try await refresh() == nil
+    {
+      throw CloudflareAPIError.request(status: 401, errors: [])
+    }
     let requestToken = try await tokenStore.getAccessToken()
     if let requestToken {
       request.setValue("Bearer \(requestToken)", forHTTPHeaderField: "Authorization")

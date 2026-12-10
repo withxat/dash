@@ -15,19 +15,25 @@ import Testing
 actor MemoryTokenStore: TokenStore {
   var access: String?
   var refresh: String?
-  init(access: String?, refresh: String?) {
+  var expiration: Date?
+  init(access: String?, refresh: String?, expiration: Date? = nil) {
     self.access = access
     self.refresh = refresh
+    self.expiration = expiration
   }
   func clear() {
     access = nil
     refresh = nil
+    expiration = nil
   }
   func getAccessToken() -> String? { access }
   func getRefreshToken() -> String? { refresh }
+  func getAccessTokenExpiration() -> Date? { expiration }
+  func setExpiration(_ date: Date?) { expiration = date }
   func setTokens(_ tokens: TokenSet) {
     access = tokens.accessToken
     refresh = tokens.refreshToken
+    expiration = tokens.expiresIn.map { Date().addingTimeInterval(TimeInterval($0)) }
   }
   func replaceTokens(
     _ tokens: TokenSet,
@@ -37,8 +43,7 @@ actor MemoryTokenStore: TokenStore {
     guard access == expectedAccessToken, refresh == expectedRefreshToken else {
       return false
     }
-    access = tokens.accessToken
-    refresh = tokens.refreshToken
+    setTokens(tokens)
     return true
   }
   func clearTokens(
@@ -48,8 +53,7 @@ actor MemoryTokenStore: TokenStore {
     guard access == expectedAccessToken, refresh == expectedRefreshToken else {
       return false
     }
-    access = nil
-    refresh = nil
+    clear()
     return true
   }
 }

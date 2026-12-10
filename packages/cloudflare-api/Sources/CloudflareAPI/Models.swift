@@ -198,6 +198,9 @@ public protocol TokenStore: Sendable {
   func clear() async throws
   func getAccessToken() async throws -> String?
   func getRefreshToken() async throws -> String?
+  /// When the stored access token stops being accepted, or nil when the store
+  /// does not know. `CloudflareClient` renews a lapsed token before sending it.
+  func getAccessTokenExpiration() async throws -> Date?
   func getGrantedScopes() async throws -> Set<String>?
   func setGrantedScopes(_ scopes: Set<String>) async throws
   func setTokens(_ tokens: TokenSet) async throws
@@ -229,6 +232,7 @@ public protocol TokenStore: Sendable {
 }
 
 extension TokenStore {
+  public func getAccessTokenExpiration() async throws -> Date? { nil }
   public func getGrantedScopes() async throws -> Set<String>? { nil }
   public func setGrantedScopes(_: Set<String>) async throws {}
 

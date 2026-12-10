@@ -113,7 +113,7 @@ Before finishing a task, run `pnpm lint:fix` and `pnpm lint`. Do NOT run simulat
 ## Cloudflare API package
 
 - Keep `packages/cloudflare-api` dependency-free and Foundation-based.
-- New endpoints go through `CloudflareClient` so they inherit Bearer auth, single-flight refresh, and one retry after 401.
+- New endpoints go through `CloudflareClient` so they inherit Bearer auth, single-flight refresh, renewal from the stored expiry, and one retry after 401. The expiry renewal is not an optimisation: Cloudflare answers a lapsed OAuth access token on REST endpoints like `/user` and `/zones` with **403 code 9109 "Invalid access token"**, the status of a missing scope, so the 401 retry alone left a relaunched app stranded on "no access" until the user signed out.
 - Public response types are `Codable` and `Sendable`; public operations use `async throws`.
 - Binary endpoints use `Data` or file URLs. Do not decode unbounded bodies as text unless the endpoint is known to be bounded.
 

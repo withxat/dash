@@ -172,6 +172,73 @@ extension NetworkTests {
     #expect(recorder.refreshCount == 1)
   }
 
+  /// Cloudflare answers a lapsed OAuth access token with 403 9109 "Invalid
+  /// access token" — not 401 — so only the stored expiry can trigger renewal.
+  /// The renewed expiry must then hold, or every request would refresh again.
+  @Test func renewsALapsedAccessTokenFromItsExpiryBeforeSendingIt() async throws {
+    let recorder = RequestRecorder()
+    let store = MemoryTokenStore(
+      access: "old", refresh: "refresh", expiration: Date().addingTimeInterval(-30))
+    let session = mockSession { request in
+      if request.url?.path == "/token" {
+        recorder.recordRefresh()
+        return (
+          200,
+          Data(#"{"access_token":"new","refresh_token":"rotated","expires_in":3600}"#.utf8)
+        )
+      }
+      let authorization = request.value(forHTTPHeaderField: "Authorization") ?? "missing"
+      recorder.record(authorization)
+      if authorization == "Bearer new" {
+        return (200, Data(#"{"success":true,"result":[{"id":"account","name":"Example"}]}"#.utf8))
+      }
+      return (
+        403,
+        Data(#"{"success":false,"errors":[{"code":9109,"message":"Invalid access token"}]}"#.utf8)
+      )
+    }
+    let client = CloudflareClient(
+      clientID: "client", tokenStore: store, apiBase: URL(string: "https://api.example.test")!,
+      session: session, tokenURL: URL(string: "https://auth.example.test/token")!)
+
+    let first = try await client.listAccounts()
+    let second = try await client.listAccounts()
+
+    #expect(first.map(\.name) == ["Example"])
+    #expect(second.map(\.name) == ["Example"])
+    #expect(recorder.refreshCount == 1)
+    #expect(recorder.paths == ["Bearer new", "Bearer new"])
+    #expect(await store.getRefreshToken() == "rotated")
+  }
+
+  /// A lapsed token whose refresh is revoked ends the session right there,
+  /// rather than sending a request with no credential and reading whatever
+  /// Cloudflare says to that as something other than "signed out".
+  @Test func lapsedAccessTokenWithRevokedRefreshSurfacesUnauthorized() async throws {
+    let recorder = RequestRecorder()
+    let store = MemoryTokenStore(
+      access: "old", refresh: "revoked", expiration: Date().addingTimeInterval(-30))
+    let session = mockSession { request in
+      if request.url?.path == "/token" {
+        return (400, Data(#"{"error":"invalid_grant"}"#.utf8))
+      }
+      recorder.record(request.value(forHTTPHeaderField: "Authorization") ?? "missing")
+      return (200, Data(#"{"success":true,"result":[]}"#.utf8))
+    }
+    let client = CloudflareClient(
+      clientID: "client", tokenStore: store, apiBase: URL(string: "https://api.example.test")!,
+      session: session, tokenURL: URL(string: "https://auth.example.test/token")!)
+
+    do {
+      _ = try await client.listAccounts()
+      Issue.record("a lapsed token with a revoked refresh should surface as unauthorized")
+    } catch let error as CloudflareAPIError {
+      #expect(error.isUnauthorized)
+    }
+    #expect(recorder.paths.isEmpty)
+    #expect(await store.getAccessToken() == nil)
+  }
+
   @Test func lateRefreshResponseDoesNotOverwriteReplacedCredential() async throws {
     let gate = RefreshResponseGate()
     let recorder = RequestRecorder()
